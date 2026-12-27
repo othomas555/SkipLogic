@@ -1,5 +1,5 @@
 import { useRouter } from "next/router";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 
 function asText(v) {
   return typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim();
@@ -15,95 +15,36 @@ export default function ExtendJobPage() {
   const token = Array.isArray(rawToken) ? rawToken[0] : rawToken;
 
   const [error, setError] = useState("");
-  const [working, setWorking] = useState(true);
-  const startedRef = useRef(false);
+  const [working, setWorking] = useState(false);
 
-  useEffect(() => {
-    if (!router.isReady) return;
-    if (!jobId) return;
-    if (!token) {
-      setError("Missing token");
-      setWorking(false);
-      return;
-    }
-    if (startedRef.current) return;
-
-    startedRef.current = true;
-
-    async function run() {
-      setWorking(true);
-      setError("");
-
-      try {
-        const res = await fetch("/api/term-hire/create-checkout", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            job_id: jobId,
-            token: token,
-            weeks: 1,
-          }),
-        });
-
-        const json = await res.json().catch(() => ({}));
-
-        if (!res.ok || !json?.ok || !json?.url) {
-          throw new Error(json?.error || "Could not start extension checkout");
-        }
-
-        window.location.href = json.url;
-      } catch (err) {
-        setError(err?.message || "Could not start extension checkout");
-        setWorking(false);
-      }
-    }
-
-    run();
-  }, [router.isReady, jobId, token]);
+  async function run() {
+    if (working || !jobId || !token) return;
+    setWorking(true);
+    setError("");
+    try {
+      const res = await fetch("/api/term-hire/create-checkout", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({job_id:jobId,token,weeks:1}),
+      });
+      const json=await res.json().catch(()=>({}));
+      if(!res.ok||!json.ok||!json.url)throw Error(json.error||"Could not start extension checkout");
+      window.location.assign(json.url);
+    } catch(err) {setError(err?.message||"Could not start checkout");setWorking(false);}
+  }
 
   return (
     <main style={pageStyle}>
       <div style={cardStyle}>
         <h1 style={titleStyle}>Extend skip hire</h1>
 
-        {working ? (
-          <>
-            <p style={textStyle}>
-              We are taking you to the secure payment page now.
-            </p>
-            <p style={{ fontSize: 14, color: "#6b7280" }}>
-              Job reference: <b>{asText(jobId) || "—"}</b>
-            </p>
-          </>
+        {!router.isReady ? <p>Loading…</p> : !jobId || !token ? (
+          <p style={errorStyle}>This extension link is incomplete. Please contact the office.</p>
         ) : (
           <>
-            <div style={errorStyle}>
-              {error || "Could not start extension checkout."}
-            </div>
-
-            <p style={textStyle}>
-              Please contact the office if you still want to extend the skip hire.
-            </p>
-
-            <div style={{ display: "flex", gap: 10 }}>
-              <button
-                onClick={() => {
-                  startedRef.current = false;
-                  setWorking(true);
-                  setError("");
-                  router.replace(router.asPath);
-                }}
-                style={primaryBtn}
-              >
-                Try again
-              </button>
-
-              <a href="/" style={secondaryBtn}>
-                Back to site
-              </a>
-            </div>
+            <p style={textStyle}>Extend your skip hire by one week. Your operator's price will be shown on the secure payment page before you pay.</p>
+            {error && <div role="alert" style={errorStyle}>{error}</div>}
+            <button type="button" style={primaryBtn} disabled={working} onClick={run}>{working?"Preparing secure payment…":"Continue to secure payment"}</button>
+            <p style={textStyle}>If you have already paid, do not pay again. Contact the office if you need help.</p>
           </>
         )}
       </div>

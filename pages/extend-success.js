@@ -22,7 +22,7 @@ export default function ExtendSuccessPage() {
 
   useEffect(() => {
     if (!router.isReady) return;
-    if (!sessionId) {
+    if (!sessionId||!jobId) {
       setLoading(false);
       return;
     }
@@ -33,7 +33,7 @@ export default function ExtendSuccessPage() {
 
     async function poll() {
       try {
-        const res = await fetch(`/api/term-hire/checkout-status?session_id=${encodeURIComponent(sessionId)}`);
+        const res = await fetch(`/api/term-hire/checkout-status?session_id=${encodeURIComponent(sessionId)}&job_id=${encodeURIComponent(jobId)}`);
         const json = await res.json().catch(() => ({}));
 
         if (!alive) return;
@@ -73,7 +73,7 @@ export default function ExtendSuccessPage() {
       alive = false;
       if (timer) clearTimeout(timer);
     };
-  }, [router.isReady, sessionId]);
+  }, [router.isReady, sessionId, jobId]);
 
   return (
     <main style={pageStyle}>
@@ -117,7 +117,7 @@ export default function ExtendSuccessPage() {
             <strong>Amount paid:</strong> {amountPaid || "—"}
           </div>
           <div>
-            <strong>New hire end date:</strong> {newHireEndDate || "Updating…"}
+            <strong>New hire end date:</strong> {newHireEndDate || (status==="review"?"Office confirmation required":"Not yet confirmed")}
           </div>
         </div>
 

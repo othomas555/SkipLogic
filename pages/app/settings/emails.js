@@ -81,6 +81,7 @@ function normaliseSettings(raw) {
 
     term_hire_enabled: asBool(s.term_hire_enabled, false),
     term_hire_grace_hours: asIntString(s.term_hire_grace_hours, "48"),
+    term_hire_xero_tax_rate_name: String(s.term_hire_xero_tax_rate_name||""),
     term_hire_default_days: asIntString(s.term_hire_default_days, "14"),
     term_hire_reminder_1_days_before: asIntString(s.term_hire_reminder_1_days_before, "4"),
     term_hire_reminder_2_days_before: asIntString(s.term_hire_reminder_2_days_before, "2"),
@@ -783,6 +784,8 @@ export default function EmailSettingsPage() {
       <Section title="Term hire automation">
           <label style={{display:"block",marginBottom:12}}>Hours after confirmed final notice before collection is required <input type="number" min="1" max="168" value={settings.term_hire_grace_hours||"48"} onChange={e=>updateSetting("term_hire_grace_hours",e.target.value)}/></label>
           <p>The automatic collection option flags the job for office allocation; it does not promise a collection date.</p>
+          <label style={{display:"block",marginBottom:12}}>Xero extension tax rate (exact name) <input type="text" maxLength={100} value={settings.term_hire_xero_tax_rate_name||""} onChange={e=>updateSetting("term_hire_xero_tax_rate_name",e.target.value)} placeholder="Enter the rate from your Xero organisation"/></label>
+          <p>Leave blank until verified by your accounts team. Extension sales and card-clearing accounts must also be explicitly configured in invoice settings.</p>
         <div
           style={{
             marginBottom: 12,

@@ -19,14 +19,16 @@ export default async function handler(req,res){
    if(claimError)throw claimError;if(!claim)continue;
    const finish=async patch=>{const {error:e}=await db.from("email_outbox").update(patch).eq("id",row.id).eq("subscriber_id",row.subscriber_id).eq("recovery_claimed_at",claimAt);if(e)throw e};
    try{
-    const s=await recoverySettings(db,row.subscriber_id),j=await recoveryJob(db,row.subscriber_id,row.job_id);
-    if(!(await checkSubscriberEntitlement(db,row.subscriber_id)).ok||!canSend(row,j,s)||(row.recovery_kind==="reminder"&&process.env.TERM_HIRE_EXTENSION_CHECKOUT_ENABLED!=="true")){await finish({status:"failed",error:"Quarantined: notice no longer eligible",recovery_failed_at:new Date().toISOString()});skipped++;continue}
+    const s=await recoverySettings(db,row.subscriber_id);let j=null;
+    if(row.recovery_kind==="receipt"){const {data,error}=await db.rpc("term_hire_receipt_valid",{p_outbox:row.id,p_tenant:row.subscriber_id});if(error)throw error;j={receipt_verified:data===true};}
+    else if(row.recovery_kind==="reminder")j=await recoveryJob(db,row.subscriber_id,row.job_id);
+    if(row.provider!=="resend"||!(await checkSubscriberEntitlement(db,row.subscriber_id)).ok||!canSend(row,j,s)||(row.recovery_kind==="reminder"&&process.env.TERM_HIRE_EXTENSION_CHECKOUT_ENABLED!=="true")){await finish({status:"failed",error:"Quarantined: notice no longer eligible",recovery_failed_at:new Date().toISOString()});skipped++;continue}
     // An uncertain send is never automatically retried. Provider idempotency also protects repeat requests.
-    const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":"skiplogic-term-hire-"+row.id},body:JSON.stringify({from:(s.from_name||"SkipLogic")+" <"+s.from_email+">",to:[row.to_email],subject:row.subject_snapshot,html:row.recovery_body,reply_to:s.reply_to||undefined})});
+    const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":"skiplogic-term-hire-"+row.id},body:JSON.stringify({from:(s.from_name||"SkipLogic")+" <"+s.from_email+">",to:[row.to_email],subject:row.subject_snapshot,html:row.recovery_body,reply_to:s.reply_to||undefined,bcc:s.send_bcc&&s.bcc_email?[s.bcc_email]:undefined,tags:[{name:"skiplogic_flow",value:"term_hire_recovery"},{name:"outbox_id",value:row.id}]})});
     const result=await response.json().catch(()=>({}));
-    if(!response.ok||!result.id){await finish({status:"failed",error:"Provider rejected or could not confirm request ("+response.status+")",recovery_failed_at:new Date().toISOString()});failed++;continue}
+    if(!response.ok||!result.id){await finish({status:"failed",error:"Provider rejected or could not confirm request ("+response.status+")",...(response.status>=400&&response.status<500&&response.status!==429?{recovery_failed_at:new Date().toISOString()}:{})});failed++;continue}
     await finish({status:"sent",sent_at:new Date().toISOString(),provider_message_id:result.id,error:null});sent++;
-   }catch(e){await finish({status:"failed",error:"Dispatch uncertain; review before retry",recovery_failed_at:new Date().toISOString()});failed++}
+   }catch(e){await finish({status:"failed",error:"Dispatch uncertain; review before retry"});failed++}
   }
   return res.json({ok:true,sent,failed,skipped});
  }catch(e){console.error("Term hire dispatch",e?.code||"error");return res.status(500).json({ok:false,error:"Dispatch failed"})}

@@ -110,6 +110,7 @@ export default async function handler(req, res) {
       return res.status(401).json({ ok: false, error: auth?.error || "Unauthorized" });
     }
 
+    if(!["owner","platform_admin"].includes(auth.profile?.role))return res.status(403).json({ok:false,error:"Company owner access required"});
     const supabase = getSupabaseAdmin();
     const subscriberId = auth.subscriber_id;
     const officeEmail = asText(auth?.user?.email);
@@ -127,6 +128,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ ok: false, error: "Missing template_key" });
     }
 
+    if(!officeEmail||toEmail.toLowerCase()!==officeEmail.toLowerCase())return res.status(400).json({ok:false,error:"Test messages may only be sent to your signed-in email address"});
     if (!toEmail) {
       return res.status(400).json({ ok: false, error: "No target email address available" });
     }
@@ -199,6 +201,7 @@ export default async function handler(req, res) {
         .from("skip_types")
         .select("id, name")
         .eq("id", job.skip_type_id)
+        .eq("subscriber_id", subscriberId)
         .maybeSingle();
 
       if (skipTypeErr) throw skipTypeErr;

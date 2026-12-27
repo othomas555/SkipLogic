@@ -10,6 +10,7 @@ function asMoneyString(v) {
 }
 
 export default async function handler(req, res) {
+  res.setHeader("Cache-Control","no-store");
   if (req.method !== "GET") {
     res.setHeader("Allow", "GET");
     return res.status(405).json({ ok: false, error: "Method not allowed" });
@@ -17,7 +18,8 @@ export default async function handler(req, res) {
 
   try {
     const sessionId = String(req.query?.session_id || "").trim();
-    if (!sessionId) {
+    const jobId=String(req.query?.job_id||"").trim();
+    if (!/^cs_(live|test)_[A-Za-z0-9_]+$/.test(sessionId)||!jobId) {
       return res.status(400).json({ ok: false, error: "Missing session_id" });
     }
 
@@ -25,11 +27,13 @@ export default async function handler(req, res) {
 
     const { data: ext, error: extErr } = await supabase
       .from("term_hire_extensions")
-      .select("job_id, amount, new_hire_end_date, status, recovery_review")
+      .select("job_id, subscriber_id, amount, new_hire_end_date, status, recovery_review")
       .eq("stripe_session_id", sessionId)
+      .eq("job_id",jobId)
       .maybeSingle();
 
     if (extErr) throw extErr;
+    if(!ext)return res.status(404).json({ok:false,error:"Payment not found; contact the office"});
 
     let jobNumber = "";
     if (ext?.job_id) {
@@ -37,6 +41,7 @@ export default async function handler(req, res) {
         .from("jobs")
         .select("job_number")
         .eq("id", ext.job_id)
+        .eq("subscriber_id",ext.subscriber_id)
         .maybeSingle();
 
       if (jobErr) throw jobErr;
@@ -47,14 +52,14 @@ export default async function handler(req, res) {
       ok: true,
       status: ext?.recovery_review ? "review" : ext?.status || "pending",
       job_number: jobNumber,
-      new_hire_end_date: ext?.new_hire_end_date || "",
-      amount_paid: ext?.amount != null ? asMoneyString(ext.amount) : "",
+      new_hire_end_date: ext.status==="paid"&&!ext.recovery_review?ext.new_hire_end_date||"":"",
+      amount_paid: ext.status==="paid"&&ext.amount!=null?asMoneyString(ext.amount):"",
     });
   } catch (err) {
     console.error("checkout-status error", err);
     return res.status(500).json({
       ok: false,
-      error: err?.message || "Failed to load checkout status",
+      error: "Failed to load checkout status",
     });
   }
 }

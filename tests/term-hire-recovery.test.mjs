@@ -46,3 +46,9 @@ test("delivery webhook validates raw signature and timestamp",()=>{
  assert.equal(verifyDelivery(raw,headers,"whsec_"+secret,now+301000),null);
  assert.equal(verifyDelivery(Buffer.from("{}"),headers,"whsec_"+secret,now),null);
 });
+
+test("UK summer date boundary is local, and confirmed phone notice prevents a queued email from being sent",()=>{
+ assert.equal(recoveryState({...job,hire_end:"2027-06-01"},settings,Date.parse("2027-05-31T23:30:00Z")),"notice_required");
+ assert.equal(canSend(fresh,{...job,notice_deadline:"2027-01-18T12:00:00Z"},settings,"2027-01-16",now),false);
+ assert.equal(canSend(fresh,{...job,term_hire_status:"collection_requested"},settings,"2027-01-16",now),false);
+});

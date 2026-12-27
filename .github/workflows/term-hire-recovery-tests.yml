@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: node --test tests/term-hire-recovery.test.mjs
+      - run: node --experimental-vm-modules --test tests/term-hire-recovery.test.mjs tests/term-hire-accounting.test.mjs tests/term-hire-provider-flow.test.mjs
       - run: |
           psql -X -v ON_ERROR_STOP=1 -f tests/term-hire-recovery-fixture.sql
           psql -X -v ON_ERROR_STOP=1 -f database/term-hire/recovery-release-candidate.sql

@@ -50,6 +50,7 @@ function normaliseSettings(raw) {
 
     term_hire_enabled: asBool(s.term_hire_enabled, false),
     term_hire_grace_hours: asInt(s.term_hire_grace_hours, 48, 1, 168),
+    term_hire_xero_tax_rate_name: asText(s.term_hire_xero_tax_rate_name).slice(0,100)||null,
     term_hire_default_days: asInt(s.term_hire_default_days, 14, 1, 365),
     term_hire_reminder_1_days_before: asInt(
       s.term_hire_reminder_1_days_before,

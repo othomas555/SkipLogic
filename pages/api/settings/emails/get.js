@@ -97,6 +97,7 @@ async function ensureSettingsRow(supabase, subscriberId) {
     bcc_email: "",
     term_hire_enabled: false,
     term_hire_grace_hours: 48,
+    term_hire_xero_tax_rate_name: "",
     term_hire_default_days: initialHireDays,
     term_hire_reminder_1_days_before: 4,
     term_hire_reminder_2_days_before: 2,
