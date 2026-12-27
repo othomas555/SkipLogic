@@ -9,7 +9,7 @@ export default async function handler(req, res) {
       return res.status(405).json({ ok: false, error: "Method not allowed" });
     }
 
-    const auth = await requireOfficeUser(req);
+    const auth = await requireOfficeUser(req, { billingRecovery: true });
     if (!auth?.ok) return res.status(401).json({ ok: false, error: auth?.error || "Unauthorized" });
 
     const subscriberId = auth.subscriber_id;

@@ -1,3 +1,4 @@
+import { requireOfficeUser } from "../../../../lib/requireOfficeUser";
 // pages/api/admin/drivers/set-password.js
 import { getSupabaseAdmin } from "../../../../lib/supabaseAdmin";
 
@@ -46,22 +47,15 @@ export default async function handler(req, res) {
   try {
     const admin = getSupabaseAdmin();
 
-    const authHeader = String(req.headers.authorization || "");
-    const token = authHeader.startsWith("Bearer ")
-      ? authHeader.slice(7).trim()
-      : "";
-
-    if (!token) return bad(res, "Missing auth token", 401);
-
-    const { data: userData, error: userErr } = await admin.auth.getUser(token);
-    const officeUser = userData?.user;
-
-    if (userErr || !officeUser) return bad(res, "Invalid auth token", 401);
+    const auth=await requireOfficeUser(req);
+    if(!auth.ok) return bad(res,auth.error,auth.status || 401);
+    if(!["owner","admin","platform_admin"].includes(auth.profile.role)) return bad(res,"Admin access required",403);
 
     const { driver_id, password, subscriber_id } = req.body || {};
     const driverId = String(driver_id || "").trim();
     const pw = String(password || "");
-    const subId = String(subscriber_id || "").trim();
+    const subId = auth.subscriber_id;
+    if(subscriber_id && subscriber_id!==subId) return bad(res,"Forbidden",403);
 
     if (!driverId) return bad(res, "Missing driver_id");
     if (!subId) return bad(res, "Missing subscriber_id");
@@ -88,6 +82,8 @@ export default async function handler(req, res) {
     const existingUser = await findAuthUserByEmail(admin, email);
 
     if (existingUser?.id) {
+      const {data:binding,error:bindingError}=await admin.from("profiles").select("subscriber_id,driver_id,role").eq("id",existingUser.id).maybeSingle();
+      if(bindingError || binding?.subscriber_id!==subId || binding?.driver_id!==driverId || binding?.role!=="driver") return bad(res,"Driver login code is already in use or requires support",409);
       authUserId = existingUser.id;
 
       const { error: updErr } = await admin.auth.admin.updateUserById(authUserId, {

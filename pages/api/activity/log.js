@@ -1,3 +1,4 @@
+import {requireOfficeUser} from "../../../lib/requireOfficeUser";
 // pages/api/activity/log.js
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
 
@@ -17,12 +18,9 @@ export default async function handler(req, res) {
   const supabaseAdmin = getSupabaseAdmin();
 
   try {
-    const token = getBearer(req);
-    assert(token, "Missing Authorization bearer token");
-
-    const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(token);
-    if (userErr || !userData?.user?.id) return res.status(401).json({ ok: false, error: "Invalid token" });
-    const user_id = userData.user.id;
+    const auth=await requireOfficeUser(req);
+    if(!auth.ok) return res.status(auth.status||401).json({ok:false,error:auth.error});
+    const user_id=auth.user.id;
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const event_type = String(body.event_type || "").trim();
@@ -32,17 +30,7 @@ export default async function handler(req, res) {
 
     assert(event_type, "Missing event_type");
 
-    // get subscriber_id from profile
-    const { data: prof, error: profErr } = await supabaseAdmin
-      .from("profiles")
-      .select("id, subscriber_id, is_active")
-      .eq("id", user_id)
-      .maybeSingle();
-
-    if (profErr) throw new Error(profErr.message);
-    assert(prof, "Profile not found");
-    assert(prof.is_active !== false, "Profile inactive");
-    assert(prof.subscriber_id, "Profile missing subscriber_id");
+    const prof=auth.profile;
 
     // update last_seen_at
     const nowIso = new Date().toISOString();

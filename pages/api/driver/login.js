@@ -1,3 +1,4 @@
+import { checkSubscriberEntitlement } from "../../../lib/subscriptionEntitlement.mjs";
 // pages/api/driver/login.js
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
 import {
@@ -58,7 +59,7 @@ export default async function handler(req, res) {
 
   const internalEmail = buildDriverAuthEmail(cleanLogin);
 
-  const { data: signInData, error: signInErr } = await supabase.auth.signInWithPassword({
+  const { data: signInData, error: signInErr } = await getSupabaseAdmin().auth.signInWithPassword({
     email: internalEmail,
     password: cleanPw,
   });
@@ -67,6 +68,10 @@ export default async function handler(req, res) {
     return bad(res, "Invalid credentials", 401);
   }
 
+  const {data:profile,error:profileError}=await supabase.from("profiles").select("subscriber_id,role,driver_id,is_active").eq("id",signInData.user.id).maybeSingle();
+  if(profileError || profile?.role!=="driver" || profile.is_active!==true || profile.driver_id!==driver.id || profile.subscriber_id!==driver.subscriber_id) return bad(res,"Invalid credentials",401);
+  const access=await checkSubscriberEntitlement(supabase,driver.subscriber_id);
+  if(!access.ok) return bad(res,access.error,access.status);
   const token = makeOpaqueToken();
   const sessionHash = hashOpaqueToken(token);
   const expires = sessionExpiryDate();

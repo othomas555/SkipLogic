@@ -1,3 +1,4 @@
+import { checkSubscriberEntitlement } from "../../../lib/subscriptionEntitlement.mjs";
 import Stripe from "stripe";
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
 
@@ -114,6 +115,8 @@ export default async function handler(req, res) {
     const amountTotalPence = unitAmount * weeks;
     const origin = makeOrigin(req);
 
+    const entitlement=await checkSubscriberEntitlement(supabase,job.subscriber_id);
+    if(!entitlement.ok) return res.status(403).json({ok:false,error:"Online extension payment unavailable; contact your skip provider"});
     const session = await stripe.checkout.sessions.create({
       mode: "payment",
       success_url: `${origin}/extend-success?job_id=${encodeURIComponent(job.id)}&session_id={CHECKOUT_SESSION_ID}`,

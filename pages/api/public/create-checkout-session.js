@@ -1,3 +1,4 @@
+import { subscriptionAllowsOperations } from "../../../lib/subscriptionEntitlement.mjs";
 import Stripe from "stripe";
 import {getSupabaseAdmin} from "../../../lib/supabaseAdmin";
 import {getSkipPricesForPostcodeAdmin} from "../../../lib/getSkipPricesForPostcode";
@@ -10,8 +11,9 @@ export default async function handler(req,res){
   const b=req.body||{},slug=clean(b.slug),postcode=clean(b.postcode),date=clean(b.scheduled_date);
   if(!slug||!postcode||!date||!clean(b.skip_type_id))return res.status(400).json({ok:false,error:"Missing booking details"});
   const db=getSupabaseAdmin();
-  const {data:sub,error:subError}=await db.from("subscribers").select("id,company_name,public_booking_enabled,public_booking_notice_days,public_booking_notice_working_days,public_booking_allow_saturday,public_booking_allow_sunday,public_booking_max_days_ahead,public_booking_cutoff_time,public_booking_use_permit_lead_times,public_booking_holiday_region,public_booking_block_bank_holidays,stripe_connect_account_id,public_booking_platform_fee_bps").ilike("public_booking_slug",slug).single();
+  const {data:sub,error:subError}=await db.from("subscribers").select("id,subscription_status,trial_ends_at,grace_ends_at,locked_at,company_name,public_booking_enabled,public_booking_notice_days,public_booking_notice_working_days,public_booking_allow_saturday,public_booking_allow_sunday,public_booking_max_days_ahead,public_booking_cutoff_time,public_booking_use_permit_lead_times,public_booking_holiday_region,public_booking_block_bank_holidays,stripe_connect_account_id,public_booking_platform_fee_bps").ilike("public_booking_slug",slug).single();
   if(subError||!sub?.public_booking_enabled)return res.status(404).json({ok:false,error:"Booking page unavailable"});
+  if(!subscriptionAllowsOperations(sub))return res.status(404).json({ok:false,error:"Booking page unavailable"});
   if(!sub.stripe_connect_account_id)return res.status(409).json({ok:false,error:"Online payments are not yet activated for this operator"});
   const stripe=new Stripe(process.env.STRIPE_SECRET_KEY);
   const account=await stripe.accounts.retrieve(sub.stripe_connect_account_id);

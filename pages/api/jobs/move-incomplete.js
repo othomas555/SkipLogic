@@ -47,9 +47,10 @@ export default async function handler(req, res) {
 
   try {
     const officeUser = await requireOfficeUser(req, res);
-    if (!officeUser) return;
+    if (!officeUser?.ok) return;
 
-    const subscriberId = String(req.body?.subscriber_id || "").trim();
+    const subscriberId = officeUser.subscriber_id;
+    if (req.body?.subscriber_id && req.body.subscriber_id !== subscriberId) return res.status(403).json({error:"Forbidden"});
     const sourceDate = String(req.body?.source_date || "").trim();
     const targetDate = String(req.body?.target_date || "").trim();
 

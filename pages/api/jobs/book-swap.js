@@ -1,3 +1,4 @@
+import { requireOfficeUser } from "../../../lib/requireOfficeUser";
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
 import { createInvoiceForJob } from "../xero/xero_create_invoice";
 import crypto from "crypto";
@@ -43,11 +44,14 @@ export default async function handler(req, res) {
     return res.status(405).json({ ok: false, error: "Method not allowed" });
   }
 
+  const auth = await requireOfficeUser(req);
+  if (!auth.ok) return res.status(auth.status || 401).json({ok:false,error:auth.error});
   const supabase = getSupabaseAdmin();
   const body = req.body && typeof req.body === "object" ? req.body : {};
 
   try {
-    const subscriberId = String(body.subscriber_id || "");
+    const subscriberId = auth.subscriber_id;
+    if (body.subscriber_id && body.subscriber_id !== subscriberId) return res.status(403).json({ok:false,error:"Forbidden"});
     const oldJobId = String(body.old_job_id || "");
     const newSkipTypeId = String(body.new_skip_type_id || "");
     const swapDate = String(body.swap_date || "");

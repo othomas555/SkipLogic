@@ -1,0 +1,71 @@
+name: Subscription entitlement tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-fixture-only
+          POSTGRES_DB: entitlement_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d entitlement_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-fixture-only
+      PGDATABASE: entitlement_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/subscription-entitlement.test.mjs
+      - name: Check server syntax
+        run: |
+          node --check lib/requireOfficeUser.js
+          node --check pages/api/whoami.js
+          node --check pages/api/subscription/summary.js
+          node --check pages/api/stripe/create-checkout-session.js
+          node --check pages/api/stripe/create-billing-portal-session.js
+          node --check pages/api/stripe/sync-subscription.js
+          node --check pages/api/xero/disconnect.js
+          node --check pages/api/jobs/create.js
+          node --check pages/api/jobs/book-custom.js
+          node --check lib/useAuthProfile.js
+          node --check pages/api/jobs/move-incomplete.js
+          node --check pages/api/jobs/book-swap.js
+          node --check pages/api/public/booking-config.js
+          node --check pages/api/public/quote.js
+          node --check pages/api/public/create-checkout-session.js
+          node --check lib/driverAuth.js
+          node --check lib/supabaseAdmin.js
+          node --check pages/api/driver/login.js
+          node --check pages/api/admin/drivers/set-password.js
+          node --check pages/api/xero/connect.js
+          node --check pages/api/term-hire/create-checkout.js
+          node --check pages/api/send_booking_email.js
+          node --check pages/api/public/confirm-booking.js
+          node --check pages/api/settings/invoicing.js
+          node --check pages/api/cutomers/history.js
+          node --check pages/api/settings/emails/test-send.js
+          node --check pages/api/settings/emails/resend-domains.js
+          node --check pages/api/activity/log.js
+          node --check lib/bookingEmailDispatch.js
+          node --check lib/subscriptionEntitlement.mjs
+      - name: Test SQL in disposable PostgreSQL
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/subscription-entitlement-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f database/billing/enforce_operational_subscription.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/subscription-entitlement-db.test.sql

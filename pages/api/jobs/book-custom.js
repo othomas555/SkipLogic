@@ -1,3 +1,4 @@
+import { subscriptionAllowsOperations } from "../../../lib/subscriptionEntitlement.mjs";
 // pages/api/jobs/book-custom.js
 import { randomUUID } from "crypto";
 import { requireOfficeUser } from "../../../lib/requireOfficeUser";
@@ -23,27 +24,6 @@ function uuidOrNull(x) {
   const t = asText(x);
   if (!t) return null;
   return isUuidString(t) ? t : null;
-}
-
-function isWithinGrace(subscription_status, grace_ends_at) {
-  if (subscription_status !== "past_due") return false;
-  if (!grace_ends_at) return false;
-  const ms = new Date(grace_ends_at).getTime();
-  if (!Number.isFinite(ms)) return false;
-  return Date.now() < ms;
-}
-
-function isBillingAllowedRow(subRow) {
-  if (!subRow) return false;
-  if (subRow.locked_at) return false;
-
-  const s = subRow.subscription_status;
-
-  if (!s) return true;
-  if (s === "active" || s === "trialing") return true;
-  if (isWithinGrace(s, subRow.grace_ends_at)) return true;
-
-  return false;
 }
 
 function buildAddress(jobLike) {
@@ -111,7 +91,7 @@ export default async function handler(req, res) {
 
     const auth = await requireOfficeUser(req);
     if (!auth.ok) {
-      return res.status(401).json({ ok: false, error: auth.error });
+      return res.status(auth.status || 401).json({ ok: false, error: auth.error });
     }
 
     const subscriberId = auth.subscriber_id;
@@ -132,7 +112,7 @@ export default async function handler(req, res) {
       });
     }
 
-    if (!isBillingAllowedRow(subRow)) {
+    if (!subscriptionAllowsOperations(subRow)) {
       const status = subRow.subscription_status || "unknown";
       return res.status(402).json({
         ok: false,

@@ -1,3 +1,4 @@
+import {requireOfficeUser} from "../../../lib/requireOfficeUser";
 // pages/api/settings/invoicing.js
 
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
@@ -28,27 +29,6 @@ function validateAccountCode(code, fieldName) {
   return null;
 }
 
-async function getSubscriberIdFromAuth(req, supabaseAdmin) {
-  const token = getBearerToken(req);
-  if (!token) return { ok: false, error: "Missing Authorization Bearer token" };
-
-  const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(token);
-  if (userErr || !userData?.user?.id) return { ok: false, error: "Invalid token" };
-
-  const userId = userData.user.id;
-
-  const { data: profile, error: profErr } = await supabaseAdmin
-    .from("profiles")
-    .select("subscriber_id")
-    .eq("id", userId)
-    .single();
-
-  if (profErr) return { ok: false, error: `Profile lookup failed: ${profErr.message}` };
-  if (!profile?.subscriber_id) return { ok: false, error: "No subscriber_id on profile" };
-
-  return { ok: true, userId, subscriberId: profile.subscriber_id };
-}
-
 async function ensureDefaultsRow(subscriberId, supabaseAdmin) {
   const { error: insErr } = await supabaseAdmin
     .from("invoice_settings")
@@ -70,10 +50,10 @@ async function ensureDefaultsRow(subscriberId, supabaseAdmin) {
 export default async function handler(req, res) {
   const supabaseAdmin = getSupabaseAdmin();
 
-  const auth = await getSubscriberIdFromAuth(req, supabaseAdmin);
-  if (!auth.ok) return json(res, 401, { ok: false, error: auth.error });
+  const auth = await requireOfficeUser(req);
+  if (!auth.ok) return json(res, auth.status || 401, { ok: false, error: auth.error });
 
-  const { subscriberId } = auth;
+  const subscriberId = auth.subscriber_id;
 
   if (req.method === "GET") {
     const ensured = await ensureDefaultsRow(subscriberId, supabaseAdmin);

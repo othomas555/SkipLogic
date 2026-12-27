@@ -1,3 +1,4 @@
+import { requireOfficeUser } from "../../../lib/requireOfficeUser";
 // pages/api/xero/connect.js
 import { buildAuthorizeUrl, makeChallenge, makeVerifier } from "../../../lib/xeroOAuth";
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
@@ -38,25 +39,9 @@ export default async function handler(req, res) {
   }
 
   try {
-    const supabase = getSupabaseAdmin();
-
-    const token = parseBearer(req);
-    if (!token) return res.status(401).json({ ok: false, error: "Missing bearer token" });
-
-    const { data: userData, error: userErr } = await supabase.auth.getUser(token);
-    if (userErr || !userData?.user) return res.status(401).json({ ok: false, error: "Invalid session" });
-
-    const { data: profile, error: profErr } = await supabase
-      .from("profiles")
-      .select("subscriber_id")
-      .eq("id", userData.user.id)
-      .single();
-
-    if (profErr || !profile?.subscriber_id) {
-      return res.status(400).json({ ok: false, error: "Subscriber not found" });
-    }
-
-    const subscriberId = profile.subscriber_id;
+    const auth=await requireOfficeUser(req);
+    if(!auth.ok) return res.status(auth.status||401).json({ok:false,error:auth.error});
+    const subscriberId=auth.subscriber_id;
 
     const state = `${subscriberId}:${Date.now()}`;
     const verifier = makeVerifier(64);

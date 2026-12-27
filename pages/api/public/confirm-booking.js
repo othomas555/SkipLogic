@@ -1,3 +1,4 @@
+import {dispatchBookingEmail} from "../../../lib/bookingEmailDispatch";
 // pages/api/public/confirm-booking.js
 
 import Stripe from "stripe";
@@ -370,22 +371,10 @@ async function findOrCreateCustomer(supabase, subscriberId, md) {
   return inserted.id;
 }
 
-async function sendBookingEmail(req, job, md, totalToCharge) {
+async function sendBookingEmail(supabase, subscriberId, job) {
   try {
-    const baseUrl = getBaseUrl(req);
-    await fetch(`${baseUrl}/api/send_booking_email`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        job,
-        customerName: `${asText(md.customer_first_name)} ${asText(md.customer_last_name)}`.trim(),
-        customerEmail: asText(md.customer_email),
-        jobPrice: String(totalToCharge),
-      }),
-    });
-  } catch (err) {
-    console.warn("public confirm send_booking_email failed:", err?.message || err);
-  }
+    await dispatchBookingEmail({supabase,subscriberId,body:{job_id:job.id,template_key:"booking_confirmed"}});
+  } catch(err) { console.warn("Public booking email failed",err?.name); }
 }
 
 export default async function handler(req, res) {
@@ -595,7 +584,7 @@ export default async function handler(req, res) {
       await flagPaidInvoiceFailure(supabase, quote.subscriber.id, job.id, invoice?.details||invoice?.error);
       return res.status(503).json({ok:false,booking_created:true,job_id:job.id,job_number:job.job_number,error:"Payment received and booking saved. Xero invoice pending; do not pay again."});
     }
-    await sendBookingEmail(req, job, md, quote.pricing.totalToCharge);
+    await sendBookingEmail(supabase, owner.id, job);
 
     return res.status(200).json({
       ok: true,

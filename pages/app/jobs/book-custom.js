@@ -600,15 +600,19 @@ export default function BookCustomJobPage() {
     }
 
     try {
-      await fetch("/api/send_booking_email", {
+      const {data:emailSession}=await supabase.auth.getSession();
+      const emailToken=emailSession?.session?.access_token;
+      if(!emailToken) throw new Error("Booking saved; sign in again to send email");
+      const emailResponse=await fetch("/api/send_booking_email", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer "+emailToken },
         body: JSON.stringify({
           job_id: inserted.id,
           job_number: inserted.job_number || "",
           template_key: "custom_skip_confirmed",
         }),
       });
+      if(!emailResponse.ok) throw new Error("Booking email request failed");
     } catch (err) {
       console.error("Email send failed:", err);
       pushToast({ type: "info", title: "Email", message: "Booking saved, but email send failed (see console).", durationMs: 8000 });

@@ -1,32 +1,5 @@
+import {requireOfficeUser} from "../../../../lib/requireOfficeUser";
 import { getSupabaseAdmin } from "../../../../lib/supabaseAdmin";
-
-function getBearer(req) {
-  const h = req.headers.authorization || "";
-  const m = h.match(/^Bearer\s+(.+)$/i);
-  return m ? m[1] : null;
-}
-
-async function requireUser(req, supabaseAdmin) {
-  const token = getBearer(req);
-  if (!token) return { ok: false, status: 401, error: "Missing Authorization bearer token" };
-
-  const { data: userData, error: userErr } = await supabaseAdmin.auth.getUser(token);
-  if (userErr || !userData?.user?.id) return { ok: false, status: 401, error: "Invalid token" };
-
-  const userId = userData.user.id;
-
-  const { data: prof, error: profErr } = await supabaseAdmin
-    .from("profiles")
-    .select("id, subscriber_id, is_active, email")
-    .eq("id", userId)
-    .maybeSingle();
-
-  if (profErr) return { ok: false, status: 500, error: profErr.message };
-  if (!prof || prof.is_active === false) return { ok: false, status: 403, error: "Profile inactive" };
-  if (!prof.subscriber_id) return { ok: false, status: 403, error: "Profile missing subscriber_id" };
-
-  return { ok: true, user_id: userId, subscriber_id: prof.subscriber_id, user_email: prof.email };
-}
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);
@@ -56,15 +29,15 @@ export default async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method not allowed" });
 
   const supabaseAdmin = getSupabaseAdmin();
-  const authz = await requireUser(req, supabaseAdmin);
-  if (!authz.ok) return res.status(authz.status).json({ ok: false, error: authz.error });
+  const authz = await requireOfficeUser(req);
+  if (!authz.ok) return res.status(authz.status || 401).json({ ok: false, error: authz.error });
 
   try {
     const apiKey = process.env.RESEND_API_KEY;
     assert(apiKey, "Missing RESEND_API_KEY env var");
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
-    const to_email = String(body.to_email || authz.user_email || "");
+    const to_email = String(body.to_email || authz.user?.email || "");
     assert(to_email, "Missing to_email (and profile.email is empty)");
 
     const subscriber_id = authz.subscriber_id;

@@ -1,3 +1,4 @@
+import { subscriptionAllowsOperations } from "../../../lib/subscriptionEntitlement.mjs";
 // pages/api/public/quote.js
 
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
@@ -47,6 +48,7 @@ export default async function handler(req, res) {
       .from("subscribers")
       .select(`
         id,
+        subscription_status, trial_ends_at, grace_ends_at, locked_at,
         company_name,
         public_booking_enabled,
         public_booking_slug,
@@ -71,7 +73,7 @@ export default async function handler(req, res) {
       });
     }
 
-    if (!subscriber || !subscriber.public_booking_enabled) {
+    if (!subscriber || !subscriber.public_booking_enabled || !subscriptionAllowsOperations(subscriber)) {
       return res.status(404).json({
         ok: false,
         error: "Booking page not found",

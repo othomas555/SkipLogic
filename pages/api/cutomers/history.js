@@ -1,3 +1,4 @@
+import {requireOfficeUser} from "../../../lib/requireOfficeUser";
 // pages/api/customers/history.js
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
 
@@ -23,33 +24,10 @@ export default async function handler(req, res) {
   const customerId = String(req.query.customer_id || "").trim();
   if (!customerId) return json(res, 400, { ok: false, error: "Missing customer_id" });
 
-  const authHeader = String(req.headers.authorization || "");
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-
-  if (!token) return json(res, 401, { ok: false, error: "Missing auth token" });
-
-  const supabase = getSupabaseAdmin();
-
-  // 1) Resolve user from token
-  const { data: userData, error: userErr } = await supabase.auth.getUser(token);
-  if (userErr || !userData?.user) {
-    return json(res, 401, { ok: false, error: "Invalid auth token" });
-  }
-
-  const userId = userData.user.id;
-
-  // 2) Resolve subscriber_id from profiles
-  const { data: profile, error: profErr } = await supabase
-    .from("profiles")
-    .select("id, subscriber_id")
-    .eq("id", userId)
-    .single();
-
-  if (profErr || !profile?.subscriber_id) {
-    return json(res, 403, { ok: false, error: "No subscriber found for this user" });
-  }
-
-  const subscriberId = profile.subscriber_id;
+  const auth=await requireOfficeUser(req);
+  if(!auth.ok) return json(res,auth.status||401,{ok:false,error:auth.error});
+  const supabase=getSupabaseAdmin();
+  const subscriberId=auth.subscriber_id;
 
   // 3) Load customer (tenant scoped)
   const { data: customer, error: custErr } = await supabase
