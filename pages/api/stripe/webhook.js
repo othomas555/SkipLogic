@@ -1,6 +1,7 @@
 import Stripe from "stripe";
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
 import { createTermHireExtensionInvoice } from "../xero/xero_create_invoice";
+import { reconcileEvent } from "../../../lib/subscriptionBilling.mjs";
 
 export const config = {
   api: { bodyParser: false },
@@ -18,13 +19,6 @@ async function readRawBody(req) {
   const chunks = [];
   for await (const chunk of req) chunks.push(Buffer.from(chunk));
   return Buffer.concat(chunks);
-}
-
-function toIsoFromUnixSeconds(sec) {
-  if (!sec) return null;
-  const ms = Number(sec) * 1000;
-  if (!Number.isFinite(ms)) return null;
-  return new Date(ms).toISOString();
 }
 
 function addDays(ymd, days) {
@@ -73,30 +67,6 @@ function customerName(customer) {
   if (company) return company;
   if (person) return person;
   return "Customer";
-}
-
-async function findSubscriberByStripeCustomerId(supabase, stripeCustomerId) {
-  const { data, error } = await supabase
-    .from("subscribers")
-    .select("id")
-    .eq("stripe_customer_id", stripeCustomerId)
-    .maybeSingle();
-
-  if (error) throw error;
-  return data?.id || null;
-}
-
-async function findPlanVariantByPriceId(supabase, priceId) {
-  if (!priceId) return null;
-
-  const { data, error } = await supabase
-    .from("plan_variants")
-    .select("id")
-    .eq("stripe_price_id", priceId)
-    .maybeSingle();
-
-  if (error) throw error;
-  return data?.id || null;
 }
 
 async function insertTermHireEvent(supabase, payload) {
@@ -512,7 +482,7 @@ export default async function handler(req, res) {
     try {
       event = stripe.webhooks.constructEvent(rawBody, sig, webhookSecret);
     } catch (err) {
-      return res.status(400).send(`Webhook signature verification failed: ${err.message}`);
+      return res.status(400).send("Webhook signature verification failed");
     }
 
     const supabase = getSupabaseAdmin();
@@ -525,141 +495,11 @@ export default async function handler(req, res) {
         return res.status(200).json({ ok: true, term_hire: termHireResult });
       }
 
-      let subscription = null;
-      const stripeCustomerId = session.customer || null;
-
-      if (session.subscription) {
-        subscription = await stripe.subscriptions.retrieve(session.subscription);
-      }
-
-      if (!stripeCustomerId) {
-        return res.status(200).json({ ok: true, ignored: true, reason: "No customer id" });
-      }
-
-      const subscriberId = await findSubscriberByStripeCustomerId(supabase, stripeCustomerId);
-      if (!subscriberId) {
-        return res.status(200).json({ ok: true, ignored: true, reason: "No matching subscriber" });
-      }
-
-      const priceId = subscription?.items?.data?.[0]?.price?.id || null;
-      const planVariantId = await findPlanVariantByPriceId(supabase, priceId);
-
-      const status = subscription?.status || "unknown";
-      const trialEndsAt = toIsoFromUnixSeconds(subscription?.trial_end || null);
-
-      const patch = {
-        subscription_status: status,
-        trial_ends_at: trialEndsAt,
-        plan_variant_id: planVariantId || null,
-        locked_at: ["canceled", "unpaid", "incomplete_expired"].includes(status) ? new Date().toISOString() : null,
-      };
-
-      const { error: upErr } = await supabase
-        .from("subscribers")
-        .update(patch)
-        .eq("id", subscriberId);
-
-      if (upErr) throw upErr;
-
-      return res.status(200).json({ ok: true });
     }
-
-    if (
-      event.type === "customer.subscription.created" ||
-      event.type === "customer.subscription.updated" ||
-      event.type === "customer.subscription.deleted"
-    ) {
-      const subscription = event.data.object;
-      const stripeCustomerId = subscription.customer || null;
-
-      if (!stripeCustomerId) {
-        return res.status(200).json({ ok: true, ignored: true, reason: "No customer id" });
-      }
-
-      const subscriberId = await findSubscriberByStripeCustomerId(supabase, stripeCustomerId);
-      if (!subscriberId) {
-        return res.status(200).json({ ok: true, ignored: true, reason: "No matching subscriber" });
-      }
-
-      const priceId = subscription?.items?.data?.[0]?.price?.id || null;
-      const planVariantId = await findPlanVariantByPriceId(supabase, priceId);
-
-      const status = subscription?.status || "unknown";
-      const trialEndsAt = toIsoFromUnixSeconds(subscription?.trial_end || null);
-
-      const patch = {
-        subscription_status: status,
-        trial_ends_at: trialEndsAt,
-        plan_variant_id: planVariantId || null,
-        locked_at: ["canceled", "unpaid", "incomplete_expired"].includes(status) ? new Date().toISOString() : null,
-      };
-
-      const { error: upErr } = await supabase
-        .from("subscribers")
-        .update(patch)
-        .eq("id", subscriberId);
-
-      if (upErr) throw upErr;
-
-      return res.status(200).json({ ok: true });
-    }
-
-    if (event.type === "invoice.payment_failed") {
-      const inv = event.data.object;
-      const stripeCustomerId = inv.customer || null;
-
-      if (!stripeCustomerId) return res.status(200).json({ ok: true });
-
-      const subscriberId = await findSubscriberByStripeCustomerId(supabase, stripeCustomerId);
-      if (!subscriberId) return res.status(200).json({ ok: true });
-
-      const { data: existing, error: existingError } = await supabase
-        .from("subscribers")
-        .select("grace_ends_at")
-        .eq("id", subscriberId)
-        .single();
-      if (existingError) throw existingError;
-      const grace = existing.grace_ends_at || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-
-      const { error: upErr } = await supabase
-        .from("subscribers")
-        .update({
-          subscription_status: "past_due",
-          grace_ends_at: grace,
-        })
-        .eq("id", subscriberId);
-
-      if (upErr) throw upErr;
-
-      return res.status(200).json({ ok: true });
-    }
-
-    if (event.type === "invoice.payment_succeeded") {
-      const inv = event.data.object;
-      const stripeCustomerId = inv.customer || null;
-
-      if (!stripeCustomerId) return res.status(200).json({ ok: true });
-
-      const subscriberId = await findSubscriberByStripeCustomerId(supabase, stripeCustomerId);
-      if (!subscriberId) return res.status(200).json({ ok: true });
-
-      const { error: upErr } = await supabase
-        .from("subscribers")
-        .update({
-          subscription_status: "active",
-          grace_ends_at: null,
-          locked_at: null,
-        })
-        .eq("id", subscriberId);
-
-      if (upErr) throw upErr;
-
-      return res.status(200).json({ ok: true });
-    }
-
-    return res.status(200).json({ ok: true, ignored: true, type: event.type });
+    const result = await reconcileEvent(supabase, stripe, event);
+    return res.status(200).json({ ok: true, ...result });
   } catch (err) {
     console.error(err);
-    return res.status(500).send(String(err?.message || err));
+    return res.status(500).send("Webhook processing failed");
   }
 }
