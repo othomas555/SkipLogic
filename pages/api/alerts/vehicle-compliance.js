@@ -1,9 +1,14 @@
 // pages/api/alerts/vehicle-compliance.js
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
+import { isAuthorizedCronRequest } from "../../../lib/cronAccess.mjs";
 
 export default async function handler(req, res) {
-  // protect endpoint with a secret
-  if (req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (req.method !== "GET" && req.method !== "POST") {
+    res.setHeader("Allow", ["GET", "POST"]);
+    return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
+  // Protect the endpoint even if the server secret is missing.
+  if (!isAuthorizedCronRequest(req)) {
     return res.status(401).json({ ok: false });
   }
 
