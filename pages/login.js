@@ -82,8 +82,12 @@ export default function Login() {
       const token = data?.session?.access_token;
       if (!token) throw new Error("No login session returned");
       const { data: profile, error: profileError } = await supabase
-        .from("profiles").select("subscriber_id").eq("id", data.user.id).maybeSingle();
+        .from("profiles").select("subscriber_id,is_active,role").eq("id", data.user.id).maybeSingle();
       if (profileError) throw profileError;
+      if (profile && (profile.is_active !== true || profile.role === "driver")) {
+        await supabase.auth.signOut();
+        throw new Error("This account cannot access the office workspace.");
+      }
       if (!profile?.subscriber_id) {
         const metadata = data.user.user_metadata || {};
         if (!metadata.company_name || !metadata.full_name) {
@@ -95,7 +99,7 @@ export default function Login() {
           body: JSON.stringify({ company_name: metadata.company_name, full_name: metadata.full_name }),
         });
         const result = await response.json().catch(() => ({}));
-        if (!response.ok || !result.ok) throw new Error(result.detail || result.error || "Company setup failed");
+        if (!response.ok || !result.ok) throw new Error(result.error || "Company setup failed");
         router.push("/subscribe");
         return;
       }
