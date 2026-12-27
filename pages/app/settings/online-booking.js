@@ -337,14 +337,16 @@ export default function OnlineBookingSettingsPage() {
       {successMsg ? <div style={styles.successBanner}>{successMsg}</div> : null}
 
       <SectionCard title="Online Payments" subtitle="Connect your business bank account securely through Stripe. No API keys required.">
-        {!paymentStatus?.connected && <button type="button" disabled={paymentBusy} onClick={connectExistingPayments} style={{marginRight:12,marginBottom:12}}>
+        {paymentStatus?.can_manage && !paymentStatus?.connected && <button type="button" disabled={paymentBusy} onClick={connectExistingPayments} style={{marginRight:12,marginBottom:12}}>
           Connect existing Stripe account
         </button>}
         {router.query.stripe === "connected" && <p>Stripe account connected. Check payment status below.</p>}
         {router.query.stripe === "error" && <p>Stripe connection was not completed. Please try again.</p>}
 
         <p>{paymentStatus?.ready?"Online payments are active.":paymentStatus?.connected?"Stripe setup started; finish verification to receive payments.":paymentStatus?.error?"Payment status unavailable: "+paymentStatus.error:"Activate payments before accepting online card bookings."}</p>
-        {!paymentStatus?.ready&&<button type="button" disabled={paymentBusy} onClick={startPayments}>{paymentBusy?"Opening Stripe...":paymentStatus?.connected?"Continue Stripe setup":"Activate Online Payments"}</button>}
+        {paymentStatus?.connected && paymentStatus?.supported===false && <p>This Stripe account is not supported. Please contact SkipLogic support.</p>}
+        {paymentStatus?.can_manage===false && !paymentStatus?.ready && <p>Ask your company owner to activate online payments.</p>}
+        {paymentStatus?.can_manage && paymentStatus?.supported!==false && !paymentStatus?.ready&&<button type="button" disabled={paymentBusy} onClick={startPayments}>{paymentBusy?"Opening Stripe...":paymentStatus?.connected?"Continue Stripe setup":"Activate Online Payments"}</button>}
       </SectionCard>
       <form onSubmit={handleSave} style={styles.formWrap}>
         <SectionCard

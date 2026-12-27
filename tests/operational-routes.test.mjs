@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import {readFile} from "node:fs/promises";
+import {connectReady} from "../lib/stripeConnectAccess.mjs";
 import {subscriptionAllowsOperations} from "../lib/subscriptionEntitlement.mjs";
 
 const root = new URL("../", import.meta.url);
@@ -67,6 +68,7 @@ test("public checkout for canceled company stops before constructing Stripe",asy
   }}};
   const h=(await loadRoute("pages/api/public/create-checkout-session.js",{
     "lib/subscriptionEntitlement.mjs":{subscriptionAllowsOperations},
+    "lib/stripeConnectAccess.mjs":{connectReady},
     stripe:{default:class{constructor(){throw Error("Unexpected Stripe call")}}},
     "lib/supabaseAdmin":{getSupabaseAdmin:()=>db},
     "lib/getSkipPricesForPostcode":{getSkipPricesForPostcodeAdmin:()=>{throw Error("Unexpected quote")}},

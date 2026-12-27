@@ -377,7 +377,12 @@ async function sendBookingEmail(supabase, subscriberId, job) {
   } catch(err) { console.warn("Public booking email failed",err?.name); }
 }
 
-export default async function handler(req, res) {
+export default async function handler(req,res) {
+  return confirmPaidBooking(req,res);
+}
+
+// Only the server-side signed webhook may pass a verified Stripe event account.
+export async function confirmPaidBooking(req, res, verifiedEventAccount = null) {
   if (req.method !== "POST") {
     res.setHeader("Allow", ["POST"]);
     return res.status(405).json({ ok: false, error: "Method not allowed" });
@@ -406,6 +411,7 @@ export default async function handler(req, res) {
     const {data:owner,error:ownerError}=await supabase.from("subscribers")
       .select("id,stripe_connect_account_id").ilike("public_booking_slug",slug).single();
     if(ownerError||!owner?.stripe_connect_account_id)return res.status(404).json({ok:false,error:"Payment account not found"});
+    if(verifiedEventAccount!==null&&verifiedEventAccount!==owner.stripe_connect_account_id)return res.status(409).json({ok:false,error:"Payment account does not match booking operator"});
     if (!sessionId) {
       // Recover a completed checkout from its payment intent without requiring
       // customers or operators to locate a Checkout Session in Stripe.

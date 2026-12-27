@@ -1,5 +1,6 @@
 import { subscriptionAllowsOperations } from "../../../lib/subscriptionEntitlement.mjs";
 import Stripe from "stripe";
+import {connectReady} from "../../../lib/stripeConnectAccess.mjs";
 import {getSupabaseAdmin} from "../../../lib/supabaseAdmin";
 import {getSkipPricesForPostcodeAdmin} from "../../../lib/getSkipPricesForPostcode";
 import {earliestDelivery,ukHolidays,londonNow,isValidDeliveryDate} from "../../../lib/publicBookingCalendar";
@@ -17,7 +18,7 @@ export default async function handler(req,res){
   if(!sub.stripe_connect_account_id)return res.status(409).json({ok:false,error:"Online payments are not yet activated for this operator"});
   const stripe=new Stripe(process.env.STRIPE_SECRET_KEY);
   const account=await stripe.accounts.retrieve(sub.stripe_connect_account_id);
-  if(!account.charges_enabled||!account.payouts_enabled)return res.status(409).json({ok:false,error:"Operator payments are not yet active"});
+  if(!connectReady(account,sub.stripe_connect_account_id))return res.status(409).json({ok:false,error:"Operator payments are not yet active"});
   const options=await getSkipPricesForPostcodeAdmin(sub.id,postcode);
   const selected=options.find(x=>String(x.skip_type_id)===clean(b.skip_type_id));
   if(!selected)throw Error("Skip type is not available for this postcode");

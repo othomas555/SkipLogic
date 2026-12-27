@@ -2,7 +2,7 @@
 // Configure a Connect webhook destination for checkout.session.completed
 // and checkout.session.async_payment_succeeded, then set STRIPE_CONNECT_WEBHOOK_SECRET.
 import Stripe from "stripe";
-import confirmBooking from "../public/confirm-booking";
+import {confirmPaidBooking} from "../public/confirm-booking";
 
 export const config = { api: { bodyParser: false } };
 
@@ -48,9 +48,9 @@ export default async function handler(req, res) {
     json(value) { resultBody = value; return this; },
     setHeader() { return this; },
   };
-  await confirmBooking(
+  await confirmPaidBooking(
     { method: "POST", body: { session_id: session.id, slug }, headers: req.headers },
-    reply
+    reply, event.account
   );
   if (resultStatus >= 200 && resultStatus < 300 && resultBody.ok) {
     return res.status(200).json({ received: true });

@@ -7,8 +7,9 @@ export default async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
   if (req.method !== "GET") return res.status(405).json({ error: "Method not allowed" });
 
-  const auth = await requireOfficeUser(req);
-  if (!auth.ok) return res.status(401).json({ error: "Not authenticated" });
+  const auth = await requireOfficeUser(req,{billingRecovery:true});
+  if (!auth.ok) return res.status(auth.status||401).json({ error: "Not authenticated" });
+  if (auth.profile?.role !== "platform_admin") return res.status(403).json({error:"Platform administrator access required"});
 
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key) return res.status(500).json({ error: "STRIPE_SECRET_KEY is missing on this deployment" });
@@ -24,6 +25,6 @@ export default async function handler(req, res) {
       stripe_account_live_mode: Boolean(account.charges_enabled && key.startsWith("sk_live_")),
     });
   } catch (err) {
-    return res.status(500).json({ error: "Could not identify Stripe account", detail: err?.message || String(err) });
+    return res.status(500).json({ error: "Could not identify Stripe account" });
   }
 }
