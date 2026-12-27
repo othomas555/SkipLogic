@@ -183,11 +183,11 @@ revoke all on function public.term_hire_customer_collection(uuid,text) from publ
 grant execute on function public.term_hire_customer_collection(uuid,text) to service_role;
 -- Verify a receipt against the immutable, applied live payment and current customer identity.
 create or replace function public.term_hire_receipt_valid(p_outbox uuid,p_tenant uuid)
-returns boolean language sql stable security invoker set search_path=public,pg_temp as $
+returns boolean language sql stable security invoker set search_path=public,pg_temp as $$
  select exists(select 1 from public.email_outbox o join public.term_hire_extensions e on e.id=o.recovery_extension_id and e.subscriber_id=o.subscriber_id and e.job_id=o.job_id and e.customer_id=o.customer_id
  join public.customers c on c.id=e.customer_id and c.subscriber_id=e.subscriber_id
  where o.id=p_outbox and o.subscriber_id=p_tenant and o.recovery_kind='receipt' and o.template_key='term_hire_extension_confirmation' and e.status='paid' and e.recovery_live is true and not e.recovery_review and e.new_hire_end_date=o.recovery_cycle and lower(trim(c.email))=lower(trim(o.to_email)));
- $;
+ $$;
 revoke all on function public.term_hire_receipt_valid(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.term_hire_receipt_valid(uuid,uuid) to service_role;
 commit;
