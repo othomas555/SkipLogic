@@ -87,7 +87,7 @@ export default function SubscriptionSettingsPage() {
 
   // After Checkout returns (?checkout=success), poll a few times so webhook updates can show
   useEffect(() => {
-    if (!router.isReady) return;
+    if (!router.isReady || !subscriberId) return;
     if (router.query.checkout !== "success") return;
 
     const timers = [];
@@ -100,12 +100,12 @@ export default function SubscriptionSettingsPage() {
     timers.push(
       setTimeout(() => {
         router.replace("/app/settings/subscription", undefined, { shallow: true });
-      }, 2500)
+      }, 9500)
     );
 
     return () => timers.forEach(clearTimeout);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router.isReady, router.query.checkout]);
+  }, [router.isReady, router.query.checkout, subscriberId]);
 
   const variantById = useMemo(() => {
     const m = new Map();
@@ -191,6 +191,8 @@ export default function SubscriptionSettingsPage() {
   if (!subscriberId) return <div style={{ padding: 16 }}>No subscriber linked to your profile.</div>;
 
   const status = subRow?.subscription_status || "none";
+  const canManageBilling = ["owner", "platform_admin"].includes(profile?.role);
+  const hasExistingSubscription = ["active","trialing","past_due","unpaid","paused"].includes(status) && !!subRow?.stripe_customer_id;
 
   return (
     <div style={{ padding: 16, maxWidth: 980 }}>
@@ -219,7 +221,7 @@ export default function SubscriptionSettingsPage() {
       <div style={{ display: "flex", gap: 12, marginBottom: 16, flexWrap: "wrap" }}>
         <button
           onClick={openPortal}
-          disabled={busy}
+          disabled={busy || !canManageBilling || !subRow?.stripe_customer_id}
           style={{
             padding: "10px 14px",
             borderRadius: 10,
@@ -233,7 +235,7 @@ export default function SubscriptionSettingsPage() {
 
         <button
           onClick={syncSubscription}
-          disabled={busy}
+          disabled={busy || !canManageBilling || !subRow?.stripe_customer_id}
           style={{
             padding: "10px 14px",
             borderRadius: 10,
@@ -291,7 +293,9 @@ export default function SubscriptionSettingsPage() {
 
       <div style={{ height: 14 }} />
 
-      <Section title="Choose / switch plan">
+      <Section title="Choose plan">
+        {hasExistingSubscription && <p>Change or manage your existing subscription in the Stripe billing portal.</p>}
+        {!canManageBilling && <p>Only the company owner can manage billing.</p>}
         <div style={{ display: "grid", gap: 10 }}>
           {(variants || []).map((v) => {
             const isCurrent = subRow?.plan_variant_id === v.id;
@@ -320,7 +324,7 @@ export default function SubscriptionSettingsPage() {
                 </div>
 
                 <button
-                  disabled={busy || isCurrent || !v.stripe_price_id}
+                  disabled={busy || !canManageBilling || hasExistingSubscription || !v.stripe_price_id}
                   onClick={() => startCheckout(v.id)}
                   style={{
                     padding: "10px 14px",
@@ -331,7 +335,7 @@ export default function SubscriptionSettingsPage() {
                     whiteSpace: "nowrap",
                   }}
                 >
-                  {isCurrent ? "Current" : "Start / switch"}
+                  {hasExistingSubscription ? (isCurrent ? "Current" : "Use billing portal") : "Continue to checkout"}
                 </button>
               </div>
             );
