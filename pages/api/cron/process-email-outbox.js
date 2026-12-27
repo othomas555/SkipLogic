@@ -1,4 +1,5 @@
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
+import { isAuthorizedCronRequest } from "../../../lib/cronAccess.mjs";
 
 function asText(v) {
   return typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim();
@@ -63,6 +64,10 @@ export default async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "POST") {
     res.setHeader("Allow", ["GET", "POST"]);
     return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
+
+  if (!isAuthorizedCronRequest(req)) {
+    return res.status(401).json({ ok: false, error: "Unauthorized" });
   }
 
   try {
