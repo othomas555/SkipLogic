@@ -88,7 +88,7 @@ export default function SubscribePage() {
       <div style={{ maxWidth: 900, margin: "0 auto", paddingTop: 18 }}>
         <div style={{ fontSize: 28, fontWeight: 950, letterSpacing: -0.2 }}>Choose your plan</div>
         <div style={{ color: "#555", marginTop: 8, lineHeight: 1.5 }}>
-          Start a <b>30-day free trial</b>. Card is required now so the account continues automatically after the trial.
+          New eligible subscribers receive a <b>30-day free trial</b>. Card is required; Stripe Checkout confirms your trial or the amount due before you subscribe.
         </div>
 
         {router.query?.checkout === "cancel" ? (
@@ -149,7 +149,7 @@ export default function SubscribePage() {
                     cursor: workingId ? "default" : "pointer",
                   }}
                 >
-                  {workingId === p.id ? "Redirecting…" : "Start 30-day trial"}
+                  {workingId === p.id ? "Redirecting…" : "Continue to checkout"}
                 </button>
               </div>
             ))
@@ -157,7 +157,7 @@ export default function SubscribePage() {
         </div>
 
         <div style={{ marginTop: 14, fontSize: 13, color: "#666", lineHeight: 1.5 }}>
-          Need to change plan later? You can manage billing inside the app once subscribed.
+          Already subscribed? <a href="/app/settings/subscription">Manage billing or recover an existing subscription.</a>
         </div>
       </div>
     </main>
