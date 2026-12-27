@@ -15,6 +15,7 @@ export default function CollectionJobPage() {
 
   const [working, setWorking] = useState(false);
   const [done,setDone]=useState(false);
+  const [jobNumber,setJobNumber]=useState("");
   const [error,setError]=useState("");
   async function run() {
     if(working||done||!jobId||!token)return;
@@ -23,7 +24,7 @@ export default function CollectionJobPage() {
       const res=await fetch("/api/term-hire/book-collection",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({job_id:jobId,token})});
       const json=await res.json().catch(()=>({}));
       if(!res.ok||!json.ok)throw Error(json.error||"Could not request collection");
-      setDone(true);
+      setJobNumber(asText(json.job_number));setDone(true);
     }catch(err){setError(err?.message||"Could not request collection")}finally{setWorking(false)}
   }
   return (
@@ -107,9 +108,7 @@ export default function CollectionJobPage() {
                 lineHeight: 1.7,
               }}
             >
-              <div>
-                <strong>Job:</strong> {jobId || "—"}
-              </div>
+              {jobNumber&&<div><strong>Job:</strong> {jobNumber}</div>}
               <div>
                 <strong>Collection date:</strong> To be confirmed
               </div>

@@ -74,6 +74,7 @@ begin
  if (select term_hire_end_date from jobs where id=j3)<>cycle or exists(select 1 from email_outbox where job_id=j3 and recovery_kind='receipt') then raise exception 'test payment altered hire or queue';end if;
  if has_table_privilege('authenticated','public.term_hire_extensions','UPDATE') or has_table_privilege('authenticated','public.term_hire_events','INSERT') or has_function_privilege('authenticated','public.term_hire_recovery_payment(text,text,integer,text,boolean)','EXECUTE') then raise exception 'financial write exposed to browser role';end if;
  if (select count(*) from email_outbox where recovery_cycle is null)<>872 then raise exception 'legacy audit rows modified';end if;
+ if (term_hire_recovery_health(t)->>'legacy_pending')::integer<>872 or (term_hire_recovery_health(other)->>'legacy_pending')::integer<>0 or (term_hire_recovery_health(t)->>'failed30')::integer<>1 then raise exception 'email health aggregate incorrect or cross tenant';end if;
 
 end $$;
 

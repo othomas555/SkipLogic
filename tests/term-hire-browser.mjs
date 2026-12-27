@@ -31,10 +31,10 @@ async function setup(role){
    return json(route,{ok:true,url:origin+"/extend-success?job_id="+jobId+"&session_id=cs_test_fixture"});
   }
   if(path==="/api/term-hire/checkout-status")return json(route,{ok:true,status:"review",amount_paid:"£10.00",job_number:"FIXTURE-001",new_hire_end_date:""});
-  if(path==="/api/term-hire/book-collection"){collections++;return json(route,{ok:true,requested:true})}
+  if(path==="/api/term-hire/book-collection"){collections++;return json(route,{ok:true,requested:true,job_number:"FIXTURE-001"})}
   if(path==="/api/term-hire/recovery"){
    if(method==="POST"){const data=route.request().postDataJSON();assert.equal(data.action,"call_note");assert.equal(data.reason,"Called fixture customer");actions++;return json(route,{ok:true})}
-   return json(route,{ok:true,jobs:rows,manager:role==="owner",graceHours:48,price:10,enabled:true,autoCollection:true,actionsEnabled:true,dispatchEnabled:false,legacyPending:872,paid30:10,xeroEnabled:false,paymentReview:[{id:"fixture-payment",job_id:jobId,amount:10,paid_at:"2026-12-05T12:00:00Z",live:true,invoice_linked:true,accounting_complete:false,receipt:"Accepted, unconfirmed"}]});
+   return json(route,{ok:true,jobs:rows,manager:role==="owner",graceHours:48,price:10,enabled:true,autoCollection:true,actionsEnabled:true,dispatchEnabled:false,legacyPending:872,health:{last_scan_at:"2026-12-27T08:00:00Z",last_dispatch_at:"2026-12-27T08:10:00Z",latest_accepted_at:"2026-12-27T08:12:00Z",latest_delivered_at:"2026-12-27T08:13:00Z",queued:3,stale_queued:1,failed30:2,unconfirmed30:1},paid30:10,xeroEnabled:false,paymentReview:[{id:"fixture-payment",job_id:jobId,amount:10,paid_at:"2026-12-05T12:00:00Z",live:true,invoice_linked:true,accounting_complete:false,receipt:"Accepted, unconfirmed"}]});
   }
   if(path.startsWith("/api/"))return route.abort();
   return route.continue();
@@ -55,7 +55,7 @@ try{
  assert.equal(collections,0);
  await p.getByRole("button",{name:"Confirm collection request"}).click();
  await p.getByText("Your collection request has been received. The office will confirm the collection date.").waitFor();
- await p.getByText("To be confirmed",{exact:false}).waitFor();assert.equal(collections,1);
+ await p.getByText("To be confirmed",{exact:false}).waitFor();await p.getByText("FIXTURE-001",{exact:false}).waitFor();assert.equal(collections,1);
  await p.screenshot({path:"test-artifacts/customer-collection.png"});await publicContext.close();
  for(const role of ["office","owner"]){
   const context=await setup(role),page=await context.newPage();
@@ -63,6 +63,8 @@ try{
   await page.getByText("Term hire action centre",{exact:true}).waitFor({timeout:20000});
   await page.getByText("Fixture Customer",{exact:true}).waitFor();
   await page.getByText("Example Collection",{exact:true}).waitFor();
+  await page.getByText("Email and reminder health",{exact:true}).waitFor();
+  await page.getByText("Legacy excluded",{exact:true}).waitFor();
   assert.equal(await page.getByRole("link",{name:"Term Hire",exact:true}).count(),1);
   await page.getByLabel("Filter status").selectOption("call_required");
   assert.equal(await page.getByText("Example Collection",{exact:true}).count(),0);
@@ -70,6 +72,7 @@ try{
   await page.getByRole("button",{name:"Record action"}).click();
   const options=await page.locator("form select option").allTextContents();
   assert.equal(options.some(x=>x.includes("Owner-approved")),role==="owner");
+  await page.screenshot({path:"test-artifacts/term-hire-action-"+role+".png",fullPage:true});
   await page.locator("form textarea").fill("Called fixture customer");
   await page.getByRole("button",{name:"Save action"}).click();
   await page.getByText("Record action — FIXTURE-001",{exact:true}).waitFor({state:"hidden"});

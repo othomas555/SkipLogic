@@ -30,6 +30,9 @@ export default async function handler(req,res){
     await finish({status:"sent",sent_at:new Date().toISOString(),provider_message_id:result.id,error:null});sent++;
    }catch(e){await finish({status:"failed",error:"Dispatch uncertain; review before retry"});failed++}
   }
+  // A completed pass is a heartbeat, not proof of delivery or an empty queue.
+  const {error:healthError}=await db.from("email_settings").update({term_hire_last_dispatch_at:new Date().toISOString()}).eq("term_hire_enabled",true).eq("is_enabled",true);
+  if(healthError)throw healthError;
   return res.json({ok:true,sent,failed,skipped});
  }catch(e){console.error("Term hire dispatch",e?.code||"error");return res.status(500).json({ok:false,error:"Dispatch failed"})}
 }

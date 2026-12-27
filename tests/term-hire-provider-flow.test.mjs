@@ -86,6 +86,7 @@ test("real outbox route scans none of 872 legacy rows; concurrent workers send o
  const malformed=response();await handler(hook(evt("email.bounced"),false),malformed);assert.equal(malformed.code,400);
  const bounced=response();await handler(hook(evt("email.bounced")),bounced);assert.ok(stored.recovery_failed_at);
  assert.equal(db.tables.email_outbox.filter(r=>r.recovery_cycle==null&&r.status==="pending").length,872);
+ assert.ok(db.tables.email_settings[0].term_hire_last_dispatch_at);
 });
 test("dispatch with disabled switches never reads data or contacts Resend",async()=>{
  let calls=0;const worker=(await module("pages/api/cron/process-email-outbox.js",{"lib/supabaseAdmin":{getSupabaseAdmin(){calls++;throw Error("DB")}},fetch(){calls++;throw Error("Provider")}}, {TERM_HIRE_SEND_ENABLED:"false"})).default;
@@ -147,4 +148,10 @@ test("Xero adapter sends only to the selected organisation and stores invoice pl
  assert.equal(db.tables.term_hire_extensions[0].xero_invoice_id,"invoice-fixture");assert.equal(posts,2);
  const first=reads;await mod.reconcileRecoveryXero(db,t,paid.id);assert.equal(reads,first);
  await assert.rejects(mod.reconcileRecoveryXero(db,"other",paid.id),/not found/);assert.equal(posts,2);
+});
+
+test("generator records a completed scan even with no due hires and flags checkout unavailability",async()=>{
+ const db=database({email_settings:[settings],email_templates:[],subscribers:[{id:t,stripe_connect_account_id:null}],recoveryRows:[]});
+ const h=(await module("pages/api/cron/send-term-hire-reminders.js",{...supa(db),stripe:{default:class{constructor(){throw Error("Unexpected Stripe call")}}}})).default;
+ const r=response();await h({method:"GET",headers:{authorization:"Bearer fixture"}},r);assert.equal(r.code,200);assert.equal(r.body.scanned,0);assert.ok(db.tables.email_settings[0].term_hire_last_scan_at);assert.match(db.tables.email_settings[0].term_hire_scan_issue,/not ready/);
 });

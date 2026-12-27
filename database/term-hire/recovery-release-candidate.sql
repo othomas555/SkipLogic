@@ -1,7 +1,10 @@
 -- RELEASE CANDIDATE ONLY. Apply in isolated staging first. No existing rows changed.
 begin;
 alter table public.email_settings add column if not exists term_hire_grace_hours integer not null default 48 check(term_hire_grace_hours between 1 and 168),
- add column if not exists term_hire_xero_tax_rate_name text;
+ add column if not exists term_hire_xero_tax_rate_name text,
+ add column if not exists term_hire_last_scan_at timestamptz,
+ add column if not exists term_hire_scan_issue text,
+ add column if not exists term_hire_last_dispatch_at timestamptz;
 alter table public.email_outbox add column if not exists recovery_cycle date,
  add column if not exists recovery_kind text,
  add column if not exists recovery_body text,
@@ -154,7 +157,7 @@ begin
  if result='paid' and nullif(trim(r.email),'') is not null then
    insert into public.email_outbox(subscriber_id,job_id,customer_id,template_key,to_email,subject_snapshot,status,provider,recovery_cycle,recovery_kind,recovery_body,recovery_extension_id)
    values(x.subscriber_id,x.job_id,x.customer_id,'term_hire_extension_confirmation',trim(r.email),'Your skip hire extension is confirmed','pending','resend',next_end,'receipt',
-     '<p>Thank you. Your skip hire extension payment of £'||to_char(p_amount::numeric/100,'FM999999990.00')||' has been received.</p><p>Your new hire end date is '||to_char(next_end,'DD Mon YYYY')||'. Please contact the office if you need assistance.</p>',x.id)
+     '<p>Job: '||replace(replace(replace(coalesce(r.job_number,''),'&','&amp;'),'<','&lt;'),'>','&gt;')||'</p><p>Thank you. Your skip hire extension payment of £'||to_char(p_amount::numeric/100,'FM999999990.00')||' has been received.</p><p>Your new hire end date is '||to_char(next_end,'DD Mon YYYY')||'. Please contact the office if you need assistance.</p>',x.id)
    on conflict (recovery_extension_id) where recovery_kind='receipt' and recovery_extension_id is not null do nothing;
  end if;
  insert into public.term_hire_events(subscriber_id,job_id,customer_id,channel,event_type,metadata) values(x.subscriber_id,x.job_id,x.customer_id,'stripe','recovery_payment_'||result,jsonb_build_object('cycle',x.recovery_cycle,'amount',p_amount::numeric/100,'session_id',p_session,'live',p_live));
@@ -190,4 +193,19 @@ returns boolean language sql stable security invoker set search_path=public,pg_t
  $$;
 revoke all on function public.term_hire_receipt_valid(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.term_hire_receipt_valid(uuid,uuid) to service_role;
+-- Per-company health summary (excludes explicit test previews and preserves old queue counts).
+create or replace function public.term_hire_recovery_health(p_tenant uuid)
+returns jsonb language sql stable security invoker set search_path=public,pg_temp as $$
+ select jsonb_build_object(
+ 'legacy_pending',count(*) filter (where recovery_cycle is null and status in ('pending','queued')),
+ 'queued',count(*) filter (where recovery_cycle is not null and recovery_kind in ('reminder','receipt') and status in ('pending','queued')),
+ 'stale_queued',count(*) filter (where recovery_cycle is not null and recovery_kind in ('reminder','receipt') and status in ('pending','queued') and created_at<now()-interval '24 hours'),
+ 'failed30',count(*) filter (where recovery_cycle is not null and recovery_kind in ('reminder','receipt') and created_at>=now()-interval '30 days' and (recovery_failed_at is not null or (status='failed' and recovery_delivered_at is null))),
+ 'unconfirmed30',count(*) filter (where recovery_cycle is not null and recovery_kind in ('reminder','receipt') and sent_at>=now()-interval '30 days' and recovery_delivered_at is null and recovery_failed_at is null),
+ 'latest_accepted_at',max(sent_at) filter(where recovery_cycle is not null and recovery_kind in ('reminder','receipt')),
+ 'latest_delivered_at',max(recovery_delivered_at) filter(where recovery_cycle is not null and recovery_kind in ('reminder','receipt'))
+ ) from public.email_outbox where subscriber_id=p_tenant
+ $$;
+revoke all on function public.term_hire_recovery_health(uuid) from public,anon,authenticated;
+grant execute on function public.term_hire_recovery_health(uuid) to service_role;
 commit;
