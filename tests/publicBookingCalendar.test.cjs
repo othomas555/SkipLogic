@@ -17,3 +17,16 @@ test("Christmas shutdown booking resumes with two working days",async()=>assert.
 test("Booking in October can deliver on first day after shutdown",async()=>{const {isValidDeliveryDate}=await calendarPromise;assert.equal(isValidDeliveryDate("2027-01-05","2026-10-20",holidays,shutdown,rules),true)});
 test("Christmas Day and shutdown days are blocked",async()=>{const {isValidDeliveryDate}=await calendarPromise;assert.equal(isValidDeliveryDate("2026-12-25","2026-10-20",holidays,shutdown,rules),false)});
 test("Bank holiday excluded from notice calculation",async()=>assert.equal(await calc("2026-12-24"),"2026-12-30"));
+
+test("Reject impossible or malformed dates even when all weekdays are enabled",async()=>{
+  const {isValidDeliveryDate}=await calendarPromise;
+  const allDays={allowSaturday:true,allowSunday:true,blockBankHolidays:false};
+  for(const date of ["2027-02-30","2026-02-29","2027-04-31","2027-13-01","2027-01-00","2027-1-02","2027-01-02T12:00:00Z",null]) {
+    assert.equal(isValidDeliveryDate(date,"2026-01-01",new Set(),[],allDays),false,String(date));
+  }
+  assert.equal(isValidDeliveryDate("2028-02-29","2028-02-01",new Set(),[],allDays),true);
+});
+test("Reject invalid earliest-date value rather than returning availability",async()=>{
+  const {isValidDeliveryDate}=await calendarPromise;
+  assert.equal(isValidDeliveryDate("2027-03-02","2027-02-30",holidays,[],rules),false);
+});

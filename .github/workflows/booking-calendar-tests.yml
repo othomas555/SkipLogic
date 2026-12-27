@@ -8,6 +8,9 @@ on:
   push:
     branches:
       - feature/booking-holidays-shutdowns
+      - internal-launch-readiness
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest

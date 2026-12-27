@@ -24,7 +24,7 @@ export default async function handler(req,res){
   let permit=null;
   if(placement==="permit"){
    if(!clean(b.permit_setting_id))throw Error("Please select a permit");
-   const result=await db.from("permit_settings").select("id,price_no_vat,delay_business_days,is_active").eq("subscriber_id",sub.id).eq("id",b.permit_setting_id).eq("is_active",true).single();
+   const result=await db.from("permit_settings").select("id,price_no_vat,delay_business_days,validity_days,is_active").eq("subscriber_id",sub.id).eq("id",b.permit_setting_id).eq("is_active",true).single();
    if(result.error||!result.data)throw Error("Permit unavailable");
    permit=result.data;
   }
