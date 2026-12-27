@@ -240,21 +240,8 @@ export default async function handler(req, res) {
       ? Math.max(0, Math.trunc(daysRemainingRaw))
       : defaultDaysRemaining;
 
-    const extendToken = await createActionToken(
-      supabase,
-      subscriberId,
-      job,
-      customer?.id || job.customer_id || null,
-      "extend"
-    );
-
-    const collectionToken = await createActionToken(
-      supabase,
-      subscriberId,
-      job,
-      customer?.id || job.customer_id || null,
-      "book_collection"
-    );
+    const extendToken = "test-preview";
+    const collectionToken = "test-preview";
 
     const baseUrl = makePublicBaseUrl(req);
 
@@ -290,6 +277,9 @@ export default async function handler(req, res) {
       provider: settings.provider || "resend",
       error: null,
       sent_at: null,
+      recovery_cycle: currentHireEndDate,
+      recovery_kind: "test",
+      recovery_body: renderedBody,
     });
 
     if (outboxErr) throw outboxErr;

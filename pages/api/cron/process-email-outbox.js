@@ -1,211 +1,33 @@
-import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
-import { isAuthorizedCronRequest } from "../../../lib/cronAccess.mjs";
-
-function asText(v) {
-  return typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim();
-}
-
-function assert(cond, msg) {
-  if (!cond) throw new Error(msg);
-}
-
-async function resendSend({ apiKey, from, to, subject, html, reply_to, bcc }) {
-  const r = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      Authorization: "Bearer " + apiKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      from,
-      to,
-      subject,
-      html,
-      reply_to: reply_to || undefined,
-      bcc: bcc || undefined,
-    }),
-  });
-
-  const json = await r.json().catch(() => ({}));
-  return { ok: r.ok, status: r.status, json };
-}
-
-async function getRenderedEmailForOutbox(supabase, row) {
-  const { data: eventRows, error: eventErr } = await supabase
-    .from("term_hire_events")
-    .select("*")
-    .eq("subscriber_id", row.subscriber_id)
-    .eq("job_id", row.job_id)
-    .eq("template_key", row.template_key)
-    .eq("recipient", row.to_email)
-    .eq("channel", "email")
-    .in("event_type", ["email_queued", "test_email_queued"])
-    .order("created_at", { ascending: false })
-    .limit(5);
-
-  if (eventErr) throw eventErr;
-
-  const ev = Array.isArray(eventRows) && eventRows.length ? eventRows[0] : null;
-
-  const subject =
-    asText(ev?.metadata?.subject) ||
-    asText(row.subject_snapshot);
-
-  const rawHtml = ev?.metadata?.body_html;
-  const html =
-    typeof rawHtml === "string" && rawHtml.trim()
-      ? rawHtml
-      : `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.6;color:#111"><p>${subject}</p></div>`;
-
-  return { subject, html };
-}
-
-export default async function handler(req, res) {
-  if (req.method !== "GET" && req.method !== "POST") {
-    res.setHeader("Allow", ["GET", "POST"]);
-    return res.status(405).json({ ok: false, error: "Method not allowed" });
+import {getSupabaseAdmin} from "../../../lib/supabaseAdmin";
+import {isAuthorizedCronRequest} from "../../../lib/cronAccess.mjs";
+import {checkSubscriberEntitlement} from "../../../lib/subscriptionEntitlement.mjs";
+import {recoveryJob,recoverySettings} from "../../../lib/termHireRecoveryServer";
+import {canSend} from "../../../lib/termHireRecovery.mjs";
+export default async function handler(req,res){
+ if(!["GET","POST"].includes(req.method))return res.status(405).json({ok:false});
+ if(!isAuthorizedCronRequest(req))return res.status(401).json({ok:false});
+ if(process.env.TERM_HIRE_RECOVERY_ENABLED!=="true"||process.env.TERM_HIRE_SEND_ENABLED!=="true")return res.json({ok:true,paused:true});
+ try{
+  if(!process.env.RESEND_API_KEY)throw Error("Missing provider configuration");
+  const db=getSupabaseAdmin();
+  // Legacy pending/queued rows are permanently excluded. No bulk replay.
+  const {data:rows,error}=await db.from("email_outbox").select("*").eq("status","pending").not("recovery_cycle","is",null).not("recovery_kind","is",null).is("recovery_claimed_at",null).order("created_at").limit(50);
+  if(error)throw error;let sent=0,failed=0,skipped=0;
+  for(const row of rows||[]){
+   const claimAt=new Date().toISOString();
+   const {data:claim,error:claimError}=await db.from("email_outbox").update({recovery_claimed_at:claimAt}).eq("id",row.id).eq("subscriber_id",row.subscriber_id).eq("status","pending").is("recovery_claimed_at",null).select("id").maybeSingle();
+   if(claimError)throw claimError;if(!claim)continue;
+   const finish=async patch=>{const {error:e}=await db.from("email_outbox").update(patch).eq("id",row.id).eq("subscriber_id",row.subscriber_id).eq("recovery_claimed_at",claimAt);if(e)throw e};
+   try{
+    const s=await recoverySettings(db,row.subscriber_id),j=await recoveryJob(db,row.subscriber_id,row.job_id);
+    if(!(await checkSubscriberEntitlement(db,row.subscriber_id)).ok||!canSend(row,j,s)||(row.recovery_kind==="reminder"&&process.env.TERM_HIRE_EXTENSION_CHECKOUT_ENABLED!=="true")){await finish({status:"failed",error:"Quarantined: notice no longer eligible",recovery_failed_at:new Date().toISOString()});skipped++;continue}
+    // An uncertain send is never automatically retried. Provider idempotency also protects repeat requests.
+    const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:"Bearer "+process.env.RESEND_API_KEY,"Content-Type":"application/json","Idempotency-Key":"skiplogic-term-hire-"+row.id},body:JSON.stringify({from:(s.from_name||"SkipLogic")+" <"+s.from_email+">",to:[row.to_email],subject:row.subject_snapshot,html:row.recovery_body,reply_to:s.reply_to||undefined})});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok||!result.id){await finish({status:"failed",error:"Provider rejected or could not confirm request ("+response.status+")",recovery_failed_at:new Date().toISOString()});failed++;continue}
+    await finish({status:"sent",sent_at:new Date().toISOString(),provider_message_id:result.id,error:null});sent++;
+   }catch(e){await finish({status:"failed",error:"Dispatch uncertain; review before retry",recovery_failed_at:new Date().toISOString()});failed++}
   }
-
-  if (!isAuthorizedCronRequest(req)) {
-    return res.status(401).json({ ok: false, error: "Unauthorized" });
-  }
-
-  try {
-    const apiKey = process.env.RESEND_API_KEY;
-    assert(apiKey, "Missing RESEND_API_KEY env var");
-
-    const supabase = getSupabaseAdmin();
-
-    const { data: rows, error: rowsErr } = await supabase
-      .from("email_outbox")
-      .select("*")
-      .in("status", ["pending", "queued"])
-      .order("created_at", { ascending: true })
-      .limit(50);
-
-    if (rowsErr) throw rowsErr;
-
-    let sent = 0;
-    let failed = 0;
-    const debug = [];
-
-    for (const row of rows || []) {
-      try {
-        const { data: settings, error: settingsErr } = await supabase
-          .from("email_settings")
-          .select("*")
-          .eq("subscriber_id", row.subscriber_id)
-          .maybeSingle();
-
-        if (settingsErr) throw settingsErr;
-        if (!settings || !settings.is_enabled) {
-          throw new Error("Email settings missing or disabled");
-        }
-        if (!settings.from_email) {
-          throw new Error("Missing from_email in email settings");
-        }
-
-        const fromName = settings.from_name || "SkipLogic";
-        const from = `${fromName} <${settings.from_email}>`;
-        const { subject, html } = await getRenderedEmailForOutbox(supabase, row);
-
-        const sendRes = await resendSend({
-          apiKey,
-          from,
-          to: row.to_email,
-          subject,
-          html,
-          reply_to: settings.reply_to || null,
-          bcc: settings.send_bcc ? settings.bcc_email || undefined : undefined,
-        });
-
-        if (!sendRes.ok) {
-          await supabase
-            .from("email_outbox")
-            .update({
-              status: "failed",
-              error: JSON.stringify(sendRes.json || {}),
-              sent_at: new Date().toISOString(),
-            })
-            .eq("id", row.id);
-
-          await supabase.from("term_hire_events").insert({
-            subscriber_id: row.subscriber_id,
-            job_id: row.job_id,
-            customer_id: row.customer_id || null,
-            channel: "email",
-            event_type: "email_failed",
-            template_key: row.template_key,
-            recipient: row.to_email,
-            metadata: {
-              outbox_id: row.id,
-              resend_status: sendRes.status,
-              response: sendRes.json || {},
-            },
-          });
-
-          failed += 1;
-          debug.push({ id: row.id, status: "failed" });
-          continue;
-        }
-
-        const providerMessageId = sendRes.json?.id || null;
-
-        await supabase
-          .from("email_outbox")
-          .update({
-            status: "sent",
-            provider_message_id: providerMessageId,
-            error: null,
-            sent_at: new Date().toISOString(),
-          })
-          .eq("id", row.id);
-
-        await supabase.from("term_hire_events").insert({
-          subscriber_id: row.subscriber_id,
-          job_id: row.job_id,
-          customer_id: row.customer_id || null,
-          channel: "email",
-          event_type: "email_sent",
-          template_key: row.template_key,
-          recipient: row.to_email,
-          metadata: {
-            outbox_id: row.id,
-            provider_message_id: providerMessageId,
-          },
-        });
-
-        sent += 1;
-        debug.push({ id: row.id, status: "sent" });
-      } catch (innerErr) {
-        console.error("process-email-outbox row error", innerErr);
-
-        await supabase
-          .from("email_outbox")
-          .update({
-            status: "failed",
-            error: innerErr?.message || "Send failed",
-            sent_at: new Date().toISOString(),
-          })
-          .eq("id", row.id);
-
-        failed += 1;
-        debug.push({ id: row.id, status: "failed", error: innerErr?.message || "Send failed" });
-      }
-    }
-
-    return res.status(200).json({
-      ok: true,
-      processed: (rows || []).length,
-      sent,
-      failed,
-      debug,
-    });
-  } catch (err) {
-    console.error("process-email-outbox error", err);
-    return res.status(500).json({
-      ok: false,
-      error: err?.message || "Failed to process email outbox",
-    });
-  }
+  return res.json({ok:true,sent,failed,skipped});
+ }catch(e){console.error("Term hire dispatch",e?.code||"error");return res.status(500).json({ok:false,error:"Dispatch failed"})}
 }

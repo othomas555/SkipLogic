@@ -46,8 +46,8 @@ export default function ExtendSuccessPage() {
         setNewHireEndDate(asText(json?.new_hire_end_date));
         setAmountPaid(asText(json?.amount_paid));
 
-        if (json?.status === "paid") {
-          setStatus("paid");
+        if (["paid","review"].includes(json?.status)) {
+          setStatus(json.status);
           setLoading(false);
           return;
         }
@@ -79,7 +79,7 @@ export default function ExtendSuccessPage() {
     <main style={pageStyle}>
       <div style={cardStyle}>
         <div style={eyebrowStyle}>SkipLogic</div>
-        <h1 style={titleStyle}>Extension payment received</h1>
+        <h1 style={titleStyle}>Extension payment status</h1>
 
         {loading ? (
           <div style={infoStyle}>
@@ -91,9 +91,11 @@ export default function ExtendSuccessPage() {
           <div style={successStyle}>
             Thank you. Your skip hire has been extended successfully.
           </div>
+        ) : status === "review" ? (
+          <div style={warnStyle}>Payment recorded; contact the office to confirm the hire. Do not pay again.</div>
         ) : (
           <div style={infoStyle}>
-            Thank you. Your payment has been received. Your hire update is still being confirmed.
+            Payment and hire update are still being confirmed. Do not pay again.
           </div>
         )}
 

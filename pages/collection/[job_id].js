@@ -13,7 +13,8 @@ export default function CollectionJobPage() {
   const jobId = Array.isArray(rawJobId) ? rawJobId[0] : rawJobId;
   const token = Array.isArray(rawToken) ? rawToken[0] : rawToken;
 
-  const [working, setWorking] = useState(true);
+  const [working, setWorking] = useState(false);
+  const [confirmed,setConfirmed]=useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
   const [jobNumber, setJobNumber] = useState("");
@@ -21,7 +22,7 @@ export default function CollectionJobPage() {
   const startedRef = useRef(false);
 
   useEffect(() => {
-    if (!router.isReady) return;
+    if (!router.isReady || !confirmed) return;
     if (!jobId || !token) return;
     if (startedRef.current) return;
 
@@ -61,7 +62,7 @@ export default function CollectionJobPage() {
     }
 
     run();
-  }, [router.isReady, jobId, token]);
+  }, [router.isReady, jobId, token, confirmed]);
 
   return (
     <main
@@ -103,7 +104,7 @@ export default function CollectionJobPage() {
           Book collection
         </h1>
 
-        {working ? (
+        {!confirmed ? (<><p>Request collection of this skip. Your operator will confirm the date.</p><button type="button" disabled={!jobId||!token} onClick={()=>setConfirmed(true)}>Confirm collection request</button></>) : working ? (
           <div
             style={{
               marginBottom: 14,
@@ -130,7 +131,7 @@ export default function CollectionJobPage() {
                 lineHeight: 1.5,
               }}
             >
-              Your collection has been booked successfully.
+              Your collection request has been received. The office will confirm the collection date.
             </div>
 
             <div
@@ -148,7 +149,7 @@ export default function CollectionJobPage() {
                 <strong>Job:</strong> {jobNumber || jobId || "—"}
               </div>
               <div>
-                <strong>Booked collection date:</strong> {collectionDate || "—"}
+                <strong>Collection date:</strong> {collectionDate || "To be confirmed"}
               </div>
             </div>
 

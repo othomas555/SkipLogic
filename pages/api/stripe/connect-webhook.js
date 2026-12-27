@@ -2,6 +2,7 @@
 // Configure a Connect webhook destination for checkout.session.completed
 // and checkout.session.async_payment_succeeded, then set STRIPE_CONNECT_WEBHOOK_SECRET.
 import Stripe from "stripe";
+import {fulfilTermHirePayment} from "../../../lib/termHirePayment";
 import {confirmPaidBooking} from "../public/confirm-booking";
 
 export const config = { api: { bodyParser: false } };
@@ -34,6 +35,9 @@ export default async function handler(req, res) {
   const session = event.data.object;
   if (session.mode !== "payment" || session.payment_status !== "paid" || !event.account) {
     return res.status(200).json({ received: true });
+  }
+  if(session.metadata?.flow==="term_hire_recovery"){
+    try{await fulfilTermHirePayment(stripe,session.id,event.account);return res.json({received:true})}catch(e){return res.status(500).json({error:"Extension payment requires retry"})}
   }
   const slug = session.metadata?.booking_slug;
   if (!slug) return res.status(200).json({ received: true });

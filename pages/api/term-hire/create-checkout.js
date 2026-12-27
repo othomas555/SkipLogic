@@ -1,160 +1,39 @@
-import { checkSubscriberEntitlement } from "../../../lib/subscriptionEntitlement.mjs";
 import Stripe from "stripe";
-import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
-
-const stripe = new Stripe(process.env.STRIPE_SECRET_KEY, {
-  apiVersion: "2024-06-20",
-});
-
-function asText(v) {
-  return typeof v === "string" ? v.trim() : v == null ? "" : String(v).trim();
-}
-
-function todayYmd() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function isTokenExpired(expiresAt) {
-  if (!expiresAt) return false;
-  const t = new Date(expiresAt).getTime();
-  if (!Number.isFinite(t)) return false;
-  return t < Date.now();
-}
-
-function makeOrigin(req) {
-  const envBase = asText(process.env.NEXT_PUBLIC_BASE_URL);
-  if (envBase) return envBase.replace(/\/+$/, "");
-
-  const proto =
-    req.headers["x-forwarded-proto"] ||
-    (process.env.NODE_ENV === "development" ? "http" : "https");
-  const host = req.headers["x-forwarded-host"] || req.headers.host || "localhost:3000";
-  return `${proto}://${host}`;
-}
-
-export default async function handler(req, res) {
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST");
-    return res.status(405).json({ ok: false, error: "Method not allowed" });
+import {getSupabaseAdmin} from "../../../lib/supabaseAdmin";
+import {checkSubscriberEntitlement} from "../../../lib/subscriptionEntitlement.mjs";
+import {connectReady} from "../../../lib/stripeConnectAccess.mjs";
+import {recoveryJob,recoverySettings,publicOrigin} from "../../../lib/termHireRecoveryServer";
+import {eligible} from "../../../lib/termHireRecovery.mjs";
+export default async function handler(req,res){
+ if(req.method!=="POST")return res.status(405).json({ok:false});
+ if(process.env.TERM_HIRE_EXTENSION_CHECKOUT_ENABLED!=="true")return res.status(503).json({ok:false,error:"Online extensions are not enabled; contact your skip provider."});
+ try{
+  const {job_id,token}=req.body||{},weeks=Number(req.body?.weeks??1);
+  if(typeof job_id!=="string"||typeof token!=="string"||!Number.isInteger(weeks)||weeks<1||weeks>52)return res.status(400).json({ok:false,error:"Invalid extension request"});
+  const db=getSupabaseAdmin(),{data:a,error}=await db.from("term_hire_actions").select("*").eq("job_id",job_id).eq("token",token).eq("action_type","extend").eq("status","active").maybeSingle();if(error)throw error;
+  if(!a?.metadata?.recovery_cycle||!a.expires_at||Date.parse(a.expires_at)<=Date.now())return res.status(409).json({ok:false,error:"Link expired; ask your skip provider for a new notice"});
+  const tenant=a.subscriber_id,j=await recoveryJob(db,tenant,job_id),s=await recoverySettings(db,tenant);
+  if(!eligible(j)||j.customer_id!==a.customer_id||j.hire_end!==a.metadata.recovery_cycle||!(await checkSubscriberEntitlement(db,tenant)).ok)return res.status(409).json({ok:false,error:"Hire no longer eligible; contact office"});
+  const {data:sub,error:subError}=await db.from("subscribers").select("stripe_connect_account_id").eq("id",tenant).single();if(subError)throw subError;
+  const accountId=sub.stripe_connect_account_id;
+  if(!accountId)return res.status(503).json({ok:false,error:"Operator payments not configured"});
+  const stripe=new Stripe(process.env.STRIPE_SECRET_KEY),account=await stripe.accounts.retrieve(accountId);
+  if(!connectReady(account,accountId))return res.status(503).json({ok:false,error:"Operator payments not ready"});
+  const {data:existing,error:readError}=await db.from("term_hire_extensions").select("stripe_session_id,status,recovery_account_id").eq("subscriber_id",tenant).eq("job_id",job_id).eq("recovery_cycle",j.hire_end).maybeSingle();if(readError)throw readError;
+  if(existing){
+   if(existing.status!=="pending"||existing.recovery_account_id!==accountId)return res.status(409).json({ok:false,error:"Payment already recorded or requires review"});
+   const previous=await stripe.checkout.sessions.retrieve(existing.stripe_session_id,{stripeAccount:accountId});
+   if(previous.status==="open"&&previous.url)return res.json({ok:true,url:previous.url});
+   return res.status(409).json({ok:false,error:"Checkout expired or processing; contact office before paying again"});
   }
-
-  try {
-    const supabase = getSupabaseAdmin();
-
-    const jobId = asText(req.body?.job_id);
-    const token = asText(req.body?.token);
-    const weeks = Math.max(1, Number(req.body?.weeks || 1) || 1);
-
-    if (!jobId) {
-      return res.status(400).json({ ok: false, error: "Missing job_id" });
-    }
-
-    if (!token) {
-      return res.status(400).json({ ok: false, error: "Missing token" });
-    }
-
-    const { data: action, error: actionErr } = await supabase
-      .from("term_hire_actions")
-      .select("*")
-      .eq("job_id", jobId)
-      .eq("token", token)
-      .eq("action_type", "extend")
-      .maybeSingle();
-
-    if (actionErr) throw actionErr;
-
-    if (!action) {
-      return res.status(404).json({ ok: false, error: "Invalid extension link" });
-    }
-
-    if (String(action.status || "").toLowerCase() !== "active") {
-      return res.status(400).json({ ok: false, error: "This extension link has already been used" });
-    }
-
-    if (isTokenExpired(action.expires_at)) {
-      return res.status(400).json({ ok: false, error: "This extension link has expired" });
-    }
-
-    const { data: job, error: jobErr } = await supabase
-      .from("jobs")
-      .select("id, subscriber_id, customer_id, job_number, job_status, collection_actual_date, cancelled_at")
-      .eq("id", jobId)
-      .eq("subscriber_id", action.subscriber_id)
-      .maybeSingle();
-
-    if (jobErr) throw jobErr;
-
-    if (!job) {
-      return res.status(404).json({ ok: false, error: "Job not found" });
-    }
-
-    if (job.collection_actual_date) {
-      return res.status(400).json({ ok: false, error: "This skip has already been collected" });
-    }
-
-    if (job.cancelled_at || String(job.job_status || "").toLowerCase() === "cancelled") {
-      return res.status(400).json({ ok: false, error: "This job has been cancelled" });
-    }
-
-    const { data: settings, error: settingsErr } = await supabase
-      .from("email_settings")
-      .select("from_name, from_email, term_hire_extension_price_per_week")
-      .eq("subscriber_id", job.subscriber_id)
-      .maybeSingle();
-
-    if (settingsErr) throw settingsErr;
-
-    const unitAmount = Math.round(Number(settings?.term_hire_extension_price_per_week || 0) * 100);
-    if (!Number.isFinite(unitAmount) || unitAmount <= 0) {
-      return res.status(400).json({
-        ok: false,
-        error: "Extension price is not configured for this subscriber",
-      });
-    }
-
-    const amountTotalPence = unitAmount * weeks;
-    const origin = makeOrigin(req);
-
-    const entitlement=await checkSubscriberEntitlement(supabase,job.subscriber_id);
-    if(!entitlement.ok) return res.status(403).json({ok:false,error:"Online extension payment unavailable; contact your skip provider"});
-    const session = await stripe.checkout.sessions.create({
-      mode: "payment",
-      success_url: `${origin}/extend-success?job_id=${encodeURIComponent(job.id)}&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${origin}/extend-cancelled?job_id=${encodeURIComponent(job.id)}`,
-      customer_email: undefined,
-      line_items: [
-        {
-          quantity: 1,
-          price_data: {
-            currency: "gbp",
-            unit_amount: amountTotalPence,
-            product_data: {
-              name: `Skip hire extension${job.job_number ? ` – ${job.job_number}` : ""}`,
-              description: `${weeks} week${weeks === 1 ? "" : "s"} extension`,
-            },
-          },
-        },
-      ],
-      metadata: {
-        flow: "term_hire_extension",
-        job_id: job.id,
-        subscriber_id: job.subscriber_id,
-        customer_id: job.customer_id || "",
-        weeks: String(weeks),
-        token,
-      },
-    });
-
-    return res.status(200).json({
-      ok: true,
-      url: session.url,
-      job_number: job.job_number || "",
-    });
-  } catch (err) {
-    console.error("create-checkout error", err);
-    return res.status(500).json({
-      ok: false,
-      error: err?.message || "Failed to create extension checkout",
-    });
-  }
+  const amount=Math.round(Number(s?.term_hire_extension_price_per_week||0)*100)*weeks;
+  if(!Number.isSafeInteger(amount)||amount<50)return res.status(409).json({ok:false,error:"Extension price not configured"});
+  const origin=publicOrigin();
+  const session=await stripe.checkout.sessions.create({mode:"payment",payment_method_types:["card"],line_items:[{price_data:{currency:"gbp",unit_amount:amount,product_data:{name:"Skip hire extension – "+j.job_number}},quantity:1}],success_url:origin+"/extend-success?job_id="+encodeURIComponent(j.id)+"&session_id={CHECKOUT_SESSION_ID}",cancel_url:origin+"/extend-cancelled?job_id="+encodeURIComponent(j.id),metadata:{flow:"term_hire_recovery",subscriber_id:tenant,job_id:j.id}}, {stripeAccount:accountId,idempotencyKey:"skiplogic-term-hire-"+tenant+"-"+j.id+"-"+j.hire_end});
+  const {error:writeError}=await db.from("term_hire_extensions").insert({subscriber_id:tenant,job_id:j.id,customer_id:j.customer_id,weeks,amount:amount/100,old_hire_end_date:j.hire_end,new_hire_end_date:j.hire_end,stripe_session_id:session.id,status:"pending",recovery_cycle:j.hire_end,recovery_account_id:accountId,recovery_expected_pence:amount});
+  if(writeError&&writeError.code!=="23505")throw writeError;
+  const {data:saved,error:savedError}=await db.from("term_hire_extensions").select("stripe_session_id,recovery_account_id,status").eq("subscriber_id",tenant).eq("job_id",j.id).eq("recovery_cycle",j.hire_end).single();
+  if(savedError||saved.stripe_session_id!==session.id||saved.recovery_account_id!==accountId||saved.status!=="pending")return res.status(409).json({ok:false,error:"Payment already exists; contact office"});
+  return res.json({ok:true,url:session.url});
+ }catch(e){console.error("Term hire checkout",e?.code||"error");return res.status(500).json({ok:false,error:"Could not start payment; contact office"})}
 }

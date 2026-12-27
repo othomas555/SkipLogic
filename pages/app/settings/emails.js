@@ -80,6 +80,7 @@ function normaliseSettings(raw) {
     send_bcc: asBool(s.send_bcc, false),
 
     term_hire_enabled: asBool(s.term_hire_enabled, false),
+    term_hire_grace_hours: asIntString(s.term_hire_grace_hours, "48"),
     term_hire_default_days: asIntString(s.term_hire_default_days, "14"),
     term_hire_reminder_1_days_before: asIntString(s.term_hire_reminder_1_days_before, "4"),
     term_hire_reminder_2_days_before: asIntString(s.term_hire_reminder_2_days_before, "2"),
@@ -780,6 +781,8 @@ export default function EmailSettingsPage() {
       </Section>
 
       <Section title="Term hire automation">
+          <label style={{display:"block",marginBottom:12}}>Hours after confirmed final notice before collection is required <input type="number" min="1" max="168" value={settings.term_hire_grace_hours||"48"} onChange={e=>updateSetting("term_hire_grace_hours",e.target.value)}/></label>
+          <p>The automatic collection option flags the job for office allocation; it does not promise a collection date.</p>
         <div
           style={{
             marginBottom: 12,

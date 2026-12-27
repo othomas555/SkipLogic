@@ -201,6 +201,9 @@ async function queueExtensionConfirmationEmail({
     template_key: "term_hire_extension_confirmation",
     to_email: toEmail,
     subject_snapshot: subject,
+    recovery_cycle: newHireEndDate,
+    recovery_kind: "receipt",
+    recovery_body: html,
     status: "pending",
     provider: settings.provider || "resend",
     error: null,
@@ -261,6 +264,7 @@ async function handleTermHireCheckoutCompleted(supabase, session) {
     return { handled: false };
   }
 
+  if(session.payment_status!=="paid")return {handled:true,ok:false,reason:"Payment not confirmed"};
   const jobId = String(session?.metadata?.job_id || "");
   const subscriberId = String(session?.metadata?.subscriber_id || "");
   const customerId = String(session?.metadata?.customer_id || "");

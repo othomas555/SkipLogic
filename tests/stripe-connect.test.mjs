@@ -82,7 +82,7 @@ test("webhook passes the verified Stripe event account, not a caller-selected ac
  let seen;
  class Stripe{webhooks={constructEvent:()=>({type:"checkout.session.completed",account:"acct_a",data:{object:{id:"cs_fixture",mode:"payment",payment_status:"paid",metadata:{booking_slug:"tenant-a"}}}})}}
  env.STRIPE_CONNECT_WEBHOOK_SECRET="fixture";
- const h=(await route("pages/api/stripe/connect-webhook.js",{stripe:{default:Stripe},"../public/confirm-booking":{confirmPaidBooking:async(req,res,eventAccount)=>{seen={req,eventAccount};res.status(200).json({ok:true})}}})).default;
+ const h=(await route("pages/api/stripe/connect-webhook.js",{stripe:{default:Stripe},"lib/termHirePayment":{fulfilTermHirePayment:async()=>{throw Error("Unexpected extension payment")}},"../public/confirm-booking":{confirmPaidBooking:async(req,res,eventAccount)=>{seen={req,eventAccount};res.status(200).json({ok:true})}}})).default;
  const req={method:"POST",headers:{},async *[Symbol.asyncIterator](){yield Buffer.from("fixture")}};
  const res=response();await h(req,res);assert.equal(res.code,200);assert.equal(seen.eventAccount,"acct_a");
 });

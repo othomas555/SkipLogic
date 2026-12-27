@@ -90,6 +90,7 @@ export default function DashboardPage() {
         subtitle="Operational overview for today."
         right={
           <div style={styles.actions}>
+            <AppButton variant="secondary" onClick={() => router.push("/app/term-hire")}>Term hire</AppButton>
             <AppButton onClick={() => router.push("/app/jobs/book")}>
               + Book job
             </AppButton>

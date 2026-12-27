@@ -49,6 +49,7 @@ function normaliseSettings(raw) {
     bcc_email: asText(s.bcc_email),
 
     term_hire_enabled: asBool(s.term_hire_enabled, false),
+    term_hire_grace_hours: asInt(s.term_hire_grace_hours, 48, 1, 168),
     term_hire_default_days: asInt(s.term_hire_default_days, 14, 1, 365),
     term_hire_reminder_1_days_before: asInt(
       s.term_hire_reminder_1_days_before,
@@ -96,6 +97,7 @@ export default async function handler(req, res) {
       return res.status(401).json({ ok: false, error: auth?.error || "Unauthorized" });
     }
 
+    if (!["owner","platform_admin"].includes(auth.profile?.role)) return res.status(403).json({ok:false,error:"Company owner access required to change email and hire policies"});
     const subscriberId = auth.subscriber_id;
     const supabase = getSupabaseAdmin();
 

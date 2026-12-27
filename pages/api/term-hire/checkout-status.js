@@ -25,7 +25,7 @@ export default async function handler(req, res) {
 
     const { data: ext, error: extErr } = await supabase
       .from("term_hire_extensions")
-      .select("job_id, amount, new_hire_end_date, status")
+      .select("job_id, amount, new_hire_end_date, status, recovery_review")
       .eq("stripe_session_id", sessionId)
       .maybeSingle();
 
@@ -45,7 +45,7 @@ export default async function handler(req, res) {
 
     return res.status(200).json({
       ok: true,
-      status: ext?.status || "pending",
+      status: ext?.recovery_review ? "review" : ext?.status || "pending",
       job_number: jobNumber,
       new_hire_end_date: ext?.new_hire_end_date || "",
       amount_paid: ext?.amount != null ? asMoneyString(ext.amount) : "",
