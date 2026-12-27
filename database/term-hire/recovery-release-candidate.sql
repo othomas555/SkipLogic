@@ -89,7 +89,7 @@ begin
 end $$;
 drop trigger if exists protect_term_hire_control on public.jobs;
 create trigger protect_term_hire_control before update on public.jobs for each row execute function public.protect_term_hire_control();
-create or replace function public.protect_customer_hire_policy() returns trigger language plpgsql security invoker set search_path=public,pg_temp as $
+create or replace function public.protect_customer_hire_policy() returns trigger language plpgsql security invoker set search_path=public,pg_temp as $$
 begin
  if current_user in ('authenticated','anon') and ((tg_op='INSERT' and (new.term_hire_exempt is true or new.term_hire_days_override is not null)) or (tg_op='UPDATE' and (new.term_hire_exempt is distinct from old.term_hire_exempt or new.term_hire_days_override is distinct from old.term_hire_days_override))) then
   if not exists(select 1 from public.profiles where id=auth.uid() and subscriber_id=new.subscriber_id and is_active and role in ('owner','platform_admin')) then
@@ -97,7 +97,7 @@ begin
   end if;
  end if;
  return new;
-end $;
+end $$;
 drop trigger if exists protect_customer_hire_policy on public.customers;
 create trigger protect_customer_hire_policy before insert or update on public.customers for each row execute function public.protect_customer_hire_policy();
 -- Connected payment intent: one checkout per hire cycle, no duplicate charges across reminder links.
@@ -107,7 +107,7 @@ alter table public.term_hire_extensions add column if not exists recovery_cycle 
  add column if not exists recovery_review boolean not null default false;
 create unique index if not exists recovery_one_checkout_per_cycle on public.term_hire_extensions(subscriber_id,job_id,recovery_cycle) where recovery_cycle is not null;
 create or replace function public.term_hire_recovery_payment(p_session text,p_account text,p_amount integer,p_intent text,p_live boolean)
-returns text language plpgsql security invoker set search_path=public,pg_temp as $
+returns text language plpgsql security invoker set search_path=public,pg_temp as $$
 declare x record; r record; next_end date; result text;
 begin
  select * into x from public.term_hire_extensions where stripe_session_id=p_session and recovery_account_id=p_account for update;
@@ -128,13 +128,13 @@ begin
  update public.term_hire_extensions set status='paid',paid_at=now(),amount=p_amount::numeric/100,stripe_payment_intent_id=p_intent,new_hire_end_date=case when result='paid' then next_end else new_hire_end_date end,recovery_review=(result='review') where id=x.id;
  insert into public.term_hire_events(subscriber_id,job_id,customer_id,channel,event_type,metadata) values(x.subscriber_id,x.job_id,x.customer_id,'stripe','recovery_payment_'||result,jsonb_build_object('cycle',x.recovery_cycle,'amount',p_amount::numeric/100,'session_id',p_session,'live',p_live));
  return result;
-end $;
+end $$;
 revoke all on function public.term_hire_recovery_payment(text,text,integer,text,boolean) from public,anon,authenticated;
 grant execute on function public.term_hire_recovery_payment(text,text,integer,text,boolean) to service_role;
 
 -- Customer requests collection without promising a date; only a matching current token is valid.
 create or replace function public.term_hire_customer_collection(p_job uuid,p_token text)
-returns boolean language plpgsql security invoker set search_path=public,pg_temp as $
+returns boolean language plpgsql security invoker set search_path=public,pg_temp as $$
 declare a record; r record;
 begin
  select * into a from public.term_hire_actions where job_id=p_job and token=p_token and action_type='book_collection' and status='active' and expires_at>now() for update;
@@ -146,7 +146,7 @@ begin
  update public.term_hire_actions set status='completed',used_at=now() where id=a.id;
  insert into public.term_hire_events(subscriber_id,job_id,customer_id,channel,event_type,metadata) values(a.subscriber_id,p_job,a.customer_id,'link','recovery_collection_requested',jsonb_build_object('cycle',r.hire_end));
  return true;
-end $;
+end $$;
 revoke all on function public.term_hire_customer_collection(uuid,text) from public,anon,authenticated;
 grant execute on function public.term_hire_customer_collection(uuid,text) to service_role;
 commit;
