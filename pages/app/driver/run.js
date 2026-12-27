@@ -107,7 +107,7 @@ export default function DriverTodayRunPage() {
 
       const { data: drv, error: drvErr } = await supabase
         .from("drivers")
-        .select("id, name, full_name")
+        .select("id, name")
         .eq("id", prof.driver_id)
         .single();
 
@@ -227,7 +227,7 @@ export default function DriverTodayRunPage() {
     });
   }, [runRows]);
 
-  const driverName = driver?.full_name || driver?.name || "Driver";
+  const driverName = driver?.name || "Driver";
 
   if (loading) {
     return (
