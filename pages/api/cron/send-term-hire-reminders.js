@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
+import { isAuthorizedCronRequest } from "../../../lib/cronAccess.mjs";
 
 function todayYmd() {
   return new Date().toISOString().slice(0, 10);
@@ -134,6 +135,10 @@ export default async function handler(req, res) {
   if (req.method !== "GET" && req.method !== "POST") {
     res.setHeader("Allow", ["GET", "POST"]);
     return res.status(405).json({ ok: false, error: "Method not allowed" });
+  }
+
+  if (!isAuthorizedCronRequest(req)) {
+    return res.status(401).json({ ok: false, error: "Unauthorized" });
   }
 
   try {
