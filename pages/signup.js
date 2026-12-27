@@ -40,9 +40,9 @@ export default function Signup() {
   const [toast, setToast] = useState({ open: false, kind: "ok", title: "", message: "" });
 
   const canSubmit = useMemo(() => {
-    if (!companyName.trim()) return false;
-    if (!fullName.trim()) return false;
-    if (!isEmail(email)) return false;
+    if (!companyName.trim() || companyName.trim().length > 200) return false;
+    if (!fullName.trim() || fullName.trim().length > 200) return false;
+    if (!isEmail(email) || email.trim().length > 254) return false;
     if ((password || "").length < 8) return false;
     return true;
   }, [companyName, fullName, email, password]);
@@ -90,7 +90,7 @@ export default function Signup() {
         });
         const result = await response.json().catch(() => ({}));
         if (!response.ok || !result.ok) {
-          throw new Error(result.detail || result.error || "Could not create your company workspace");
+          throw new Error(result.error || "Could not create your company workspace");
         }
         router.push("/subscribe");
       }
@@ -205,6 +205,7 @@ export default function Signup() {
                     Company name
                     <input
                       className="sl-input"
+                      maxLength={200}
                       value={companyName}
                       onChange={(e) => setCompanyName(e.target.value)}
                       placeholder="e.g. Cox Skips"
@@ -216,6 +217,7 @@ export default function Signup() {
                     Your name
                     <input
                       className="sl-input"
+                      maxLength={200}
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="e.g. Owain Thomas"
@@ -227,6 +229,7 @@ export default function Signup() {
                     Email
                     <input
                       className="sl-input"
+                      maxLength={254}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@company.co.uk"
