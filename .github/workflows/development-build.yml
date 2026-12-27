@@ -1,0 +1,34 @@
+name: Development build check
+on:
+  push:
+    branches:
+      - internal-launch-readiness
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://fixture.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "fixture-anon-key"
+      SUPABASE_URL: "https://fixture.invalid"
+      SUPABASE_SERVICE_ROLE_KEY: "fixture-service-role-key"
+      STRIPE_SECRET_KEY: "sk_test_fixture_only"
+      NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: "pk_test_fixture_only"
+      STRIPE_WEBHOOK_SECRET: "whsec_fixture_only"
+      RESEND_API_KEY: "re_fixture_only"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies (no production credentials)
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Build application without deployment
+        run: npm run build

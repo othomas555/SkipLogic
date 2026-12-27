@@ -32,6 +32,7 @@ jobs:
         with:
           node-version: "22"
       - run: node --test tests/subscription-entitlement.test.mjs
+      - run: node --experimental-vm-modules --test tests/operational-routes.test.mjs
       - name: Check server syntax
         run: |
           node --check lib/requireOfficeUser.js
