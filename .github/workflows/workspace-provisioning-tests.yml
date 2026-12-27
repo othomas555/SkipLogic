@@ -1,0 +1,43 @@
+name: Workspace provisioning tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-fixture-only
+          POSTGRES_DB: workspace_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d workspace_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-fixture-only
+      PGDATABASE: workspace_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: node --test tests/workspace-provisioning.test.mjs
+      - name: Test atomic SQL on disposable PostgreSQL
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f tests/workspace-provisioning-fixture.sql
+          psql -X -v ON_ERROR_STOP=1 -f database/onboarding/provision_subscriber_workspace.sql
+          psql -X -v ON_ERROR_STOP=1 -f tests/workspace-provisioning-db.test.sql
+          bash tests/workspace-concurrency.sh
