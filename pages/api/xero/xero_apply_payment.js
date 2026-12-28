@@ -22,6 +22,7 @@
 
 import { requireOfficeUser } from "../../../lib/requireOfficeUser";
 import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
+import { reconcileDirectJobPayment, PaymentReviewError } from "../../../lib/xeroJobPayment.mjs";
 import { getValidXeroClient } from "../../../lib/xeroOAuth";
 
 const XERO_API_BASE = "https://api.xero.com/api.xro/2.0";
@@ -43,7 +44,7 @@ function ymdTodayUTC() {
   return `${y}-${m}-${d}`;
 }
 
-async function xeroRequest({ accessToken, tenantId, path, method = "GET", body = null }) {
+async function xeroRequest({ accessToken, tenantId, path, method = "GET", body = null, key = null }) {
   const url = `${XERO_API_BASE}${path}`;
   const headers = {
     Authorization: `Bearer ${accessToken}`,
@@ -51,9 +52,11 @@ async function xeroRequest({ accessToken, tenantId, path, method = "GET", body =
     Accept: "application/json",
   };
   if (body != null) headers["Content-Type"] = "application/json";
+  if (key) headers["Idempotency-Key"] = key;
 
   const res = await fetch(url, {
     method,
+    signal: AbortSignal.timeout(15000),
     headers,
     body: body != null ? JSON.stringify(body) : undefined,
   });
@@ -66,8 +69,8 @@ async function xeroRequest({ accessToken, tenantId, path, method = "GET", body =
     json = null;
   }
 
-  if (!res.ok) {
-    throw new Error(`Xero request failed: ${res.status} ${res.statusText} – ${text}`);
+  if (!res.ok || !json || json.Status === "ERROR") {
+    throw new PaymentReviewError("Xero did not confirm the accounting request (" + res.status + "). Review before retrying.");
   }
 
   return json;
@@ -113,194 +116,77 @@ async function loadPaymentAccountKey({ supabase, subscriberId, paidMethod }) {
   throw new Error(`Unsupported paid_method "${paidMethod}"`);
 }
 
-async function createPaymentInXero({ accessToken, tenantId, invoiceId, amount, bankAccountKey }) {
-  // bankAccountKey may be an AccountID (uuid) or Code (legacy)
-  const isId = looksLikeUuid(bankAccountKey);
-
-  const payment = {
-    Invoice: { InvoiceID: String(invoiceId) },
-    Date: ymdTodayUTC(),
-    Amount: Number(amount),
-  };
-
-  if (isId) {
-    payment.Account = { AccountID: String(bankAccountKey) };
-  } else {
-    payment.Account = { Code: String(bankAccountKey) };
-  }
-
-  const payload = { Payments: [payment] };
-
-  // Xero uses PUT for /Payments
-  const res = await xeroRequest({ accessToken, tenantId, path: "/Payments", method: "PUT", body: payload });
-  const pay = Array.isArray(res?.Payments) ? res.Payments[0] : null;
-
-  // PaymentID can be missing in some responses; still treat as ok if request succeeded
-  return {
-    paymentId: pay?.PaymentID ? String(pay.PaymentID) : null,
-  };
-}
-
-export default async function handler(req, res) {
+const resultColumns="id,job_number,payment_type,xero_invoice_id,xero_invoice_number,xero_invoice_status,xero_payment_id,paid_at,paid_method,paid_reference";
+export default async function handler(req,res) {
+  if(req.method!=="POST")return res.status(405).json({ok:false,error:"Method Not Allowed"});
   try {
-    if (req.method !== "POST") return res.status(405).json({ ok: false, error: "Method Not Allowed" });
-
-    const auth = await requireOfficeUser(req);
-    if (!auth.ok) return res.status(401).json({ ok: false, error: auth.error });
-
-    const subscriberId = String(auth.subscriber_id || "");
-    const officeUserId = String(auth.user_id || auth.id || "");
-
-    const body = req.body && typeof req.body === "object" ? req.body : {};
-    const jobId = asText(body.job_id);
-    const paidMethod = asText(body.paid_method) || "cash";
-    const amountIn = body.amount == null ? null : Number(body.amount);
-
-    if (!jobId) return res.status(400).json({ ok: false, error: "job_id is required" });
-
-    if (paidMethod !== "cash" && paidMethod !== "card") {
-      return res.status(400).json({
-        ok: false,
-        error: `Unsupported paid_method "${paidMethod}" (supported: "cash", "card").`,
-      });
-    }
-
-    const supabase = getSupabaseAdmin();
-
-    const { data: job, error: jobErr } = await supabase
-      .from("jobs")
-      .select(
-        `
-        id,
-        subscriber_id,
-        job_number,
-        payment_type,
-        price_inc_vat,
-        xero_invoice_id,
-        xero_invoice_number,
-        xero_invoice_status,
-        xero_payment_id,
-        paid_at
-      `
-      )
-      .eq("id", jobId)
-      .eq("subscriber_id", subscriberId)
-      .single();
-
-    if (jobErr || !job) return res.status(404).json({ ok: false, error: "Job not found" });
-
-    if (!job.xero_invoice_id) {
-      return res.status(400).json({ ok: false, error: "Job has no xero_invoice_id to pay" });
-    }
-
-    if (job.paid_at) {
-      return res.status(400).json({ ok: false, error: "Job is already marked as paid" });
-    }
-
-    const xc = await getValidXeroClient(subscriberId);
-    if (!xc?.tenantId) return res.status(400).json({ ok: false, error: "Xero connected but no organisation selected" });
-
-    const accessToken = xc.accessToken;
-    const tenantId = xc.tenantId;
-
-    // Determine amount to pay: default pay AmountDue
-    const invBefore = await getInvoiceById({ accessToken, tenantId, invoiceId: String(job.xero_invoice_id) });
-    const amountDue = Number(invBefore?.AmountDue ?? 0);
-
-    if (!Number.isFinite(amountDue) || amountDue <= 0) {
-      return res.status(400).json({
-        ok: false,
-        error: "Invoice has no amount due to pay",
-        details: { amount_due: invBefore?.AmountDue, status: invBefore?.Status },
-      });
-    }
-
-    const amountToPay = amountIn == null ? amountDue : amountIn;
-
-    if (!Number.isFinite(amountToPay) || amountToPay <= 0) {
-      return res.status(400).json({ ok: false, error: "amount must be a positive number" });
-    }
-    if (amountToPay > amountDue + 0.0001) {
-      return res.status(400).json({
-        ok: false,
-        error: "amount exceeds AmountDue",
-        details: { amount: amountToPay, amount_due: amountDue },
-      });
-    }
-
-    const paymentAccountKey = await loadPaymentAccountKey({ supabase, subscriberId, paidMethod });
-
-    const payOut = await createPaymentInXero({
-      accessToken,
-      tenantId,
-      invoiceId: String(job.xero_invoice_id),
-      amount: amountToPay,
-      bankAccountKey: paymentAccountKey,
-    });
-
-    const invAfter = await getInvoiceById({ accessToken, tenantId, invoiceId: String(job.xero_invoice_id) });
-    const amountDueAfter = Number(invAfter?.AmountDue ?? 0);
-
-    // Update job (SkipLogic-side paid markers + xero fields we know)
-    const updatePayload = {
-      xero_invoice_status: invAfter?.Status ? String(invAfter.Status) : job.xero_invoice_status,
-      xero_payment_id: payOut.paymentId || job.xero_payment_id || null,
-
-      paid_at: new Date().toISOString(),
-      paid_by_user_id: officeUserId || null,
-      paid_method: paidMethod,
-      paid_reference: asText(body.paid_reference) || null,
+    const auth=await requireOfficeUser(req);
+    if(!auth.ok)return res.status(auth.status||401).json({ok:false,error:auth.error});
+    const subscriberId=auth.subscriber_id,userId=auth.user?.id;
+    const body=req.body&&typeof req.body==="object"?req.body:{};
+    const jobId=asText(body.job_id), method=asText(body.paid_method)||"cash";
+    const amountInput=body.amount==null?null:Number(body.amount);
+    if(!looksLikeUuid(jobId)||!userId)return res.status(400).json({ok:false,error:"A valid job and office user are required"});
+    if(!["cash","card"].includes(method))return res.status(400).json({ok:false,error:"Select cash or card"});
+    const db=getSupabaseAdmin();
+    const {data:job,error:jobError}=await db.from("jobs")
+      .select(resultColumns+",subscriber_id,job_status,cancelled_at").eq("id",jobId).eq("subscriber_id",subscriberId).maybeSingle();
+    if(jobError||!job)return res.status(404).json({ok:false,error:"Job not found"});
+    if(!job.xero_invoice_id)return res.status(400).json({ok:false,error:"Job has no linked Xero invoice"});
+    if(!["cash","card"].includes(job.payment_type))return res.status(400).json({ok:false,error:"Use the account invoice workflow for monthly invoices"});
+    const scope=()=>db.from("xero_job_payment_claims");
+    const load=async()=>{
+      const {data,error}=await scope().select("*").eq("subscriber_id",subscriberId).eq("job_id",job.id).maybeSingle();
+      if(error)throw new PaymentReviewError("Cannot verify receipt history");
+      return data;
     };
-
-    const { data: updatedJob, error: upErr } = await supabase
-      .from("jobs")
-      .update(updatePayload)
-      .eq("id", job.id)
-      .eq("subscriber_id", subscriberId)
-      .select(
-        `
-        id,
-        job_number,
-        payment_type,
-        xero_invoice_id,
-        xero_invoice_number,
-        xero_invoice_status,
-        xero_payment_id,
-        paid_at,
-        paid_method,
-        paid_reference
-      `
-      )
-      .single();
-
-    if (upErr) {
-      return res.status(500).json({
-        ok: false,
-        error: "Payment created in Xero, but failed to update job in SkipLogic",
-        details: String(upErr?.message || upErr),
-      });
-    }
-
-    return res.status(200).json({
-      ok: true,
-      job: updatedJob,
-      xero: {
-        invoice_id: String(job.xero_invoice_id),
-        payment_id: payOut.paymentId,
-        amount_paid: amountToPay,
-        amount_due_after: amountDueAfter,
-        invoice_status: invAfter?.Status ? String(invAfter.Status) : null,
+    const initial=await load();
+    if(!initial&&(job.cancelled_at||["cancelled","canceled"].includes(job.job_status)))
+      return res.status(409).json({ok:false,error:"Cancelled job requires accounting review"});
+    if(!initial&&(job.paid_at||job.xero_payment_id))return res.status(409).json({ok:false,error:"Job already has a payment; verify Xero before recording another"});
+    const accountKey=initial?.account_key||await loadPaymentAccountKey({supabase:db,subscriberId,paidMethod:method});
+    const client=await getValidXeroClient(subscriberId);
+    if(!client?.tenantId)return res.status(400).json({ok:false,error:"Connect and select a Xero organisation"});
+    const accessToken=client.accessToken,tenantId=client.tenantId;
+    const xero={
+      getInvoice:invoiceId=>getInvoiceById({accessToken,tenantId,invoiceId:encodeURIComponent(invoiceId)}),
+      async getPayment(id){const result=await xeroRequest({accessToken,tenantId,path:"/Payments/"+encodeURIComponent(id)});return result.Payments?.[0];},
+      async createPayment(payment,key){return xeroRequest({accessToken,tenantId,path:"/Payments",method:"PUT",body:{Payments:[payment]},key});}
+    };
+    const store={
+      load,
+      async claim(candidate){
+        const {error}=await scope().insert(candidate);
+        if(error?.code==="23505")return false;
+        if(error)throw new PaymentReviewError("Could not reserve an accounting receipt");
+        return true;
       },
-      account_used: looksLikeUuid(paymentAccountKey)
-        ? { type: "AccountID", value: paymentAccountKey }
-        : { type: "Code", value: paymentAccountKey },
-    });
-  } catch (err) {
-    console.error("xero_apply_payment error:", err);
-    return res.status(500).json({
-      ok: false,
-      error: "Unexpected error",
-      details: String(err?.message || err),
-    });
+      async complete(claim,invoice,payment){
+        const now=new Date().toISOString();
+        const {data:receipt,error:receiptError}=await scope().update({xero_payment_id:payment.PaymentID,completed_at:now})
+          .eq("subscriber_id",subscriberId).eq("job_id",job.id).eq("xero_tenant_id",tenantId)
+          .eq("xero_invoice_id",claim.xero_invoice_id)
+          .or("xero_payment_id.is.null,xero_payment_id.eq."+payment.PaymentID).select("job_id").maybeSingle();
+        if(receiptError||!receipt)throw new PaymentReviewError("Verified Xero receipt could not be saved; retry to reconcile only");
+        const patch={xero_invoice_status:invoice.Status,xero_payment_id:payment.PaymentID,paid_at:now,
+          paid_by_user_id:claim.recorded_by,paid_method:claim.payment_method,paid_reference:claim.recorded_reference};
+        const {data,error}=await db.from("jobs").update(patch).eq("id",job.id).eq("subscriber_id",subscriberId)
+          .eq("xero_invoice_id",claim.xero_invoice_id).is("paid_at",null)
+          .or("xero_payment_id.is.null,xero_payment_id.eq."+payment.PaymentID).select(resultColumns).maybeSingle();
+        if(!error&&data)return data;
+        const {data:latest,error:latestError}=await db.from("jobs").select(resultColumns)
+          .eq("id",job.id).eq("subscriber_id",subscriberId).maybeSingle();
+        if(!latestError&&latest?.paid_at&&latest.xero_payment_id===payment.PaymentID&&latest.xero_invoice_id===claim.xero_invoice_id)return latest;
+        throw new PaymentReviewError("Verified receipt exists in Xero, but the job has changed. Review before editing its payment status.");
+      }
+    };
+    const out=await reconcileDirectJobPayment({job,tenantId,method,amountInput,accountKey,userId,
+      paidReference:asText(body.paid_reference).slice(0,200),paymentDate:ymdTodayUTC(),store,xero});
+    return res.json({ok:true,job:out.job,xero:{invoice_id:out.invoice.InvoiceID,payment_id:out.payment.PaymentID,
+      amount_paid:out.claim.amount_pence/100,amount_due_after:0,invoice_status:out.invoice.Status},
+      account_used:looksLikeUuid(out.claim.account_key)?{type:"AccountID",value:out.claim.account_key}:{type:"Code",value:out.claim.account_key}});
+  }catch(e){
+    if(e instanceof PaymentReviewError)return res.status(e.status).json({ok:false,error:e.message});
+    return res.status(409).json({ok:false,error:"Could not confirm the accounting receipt. Verify Xero before trying again; no automatic duplicate posting will be made."});
   }
 }
