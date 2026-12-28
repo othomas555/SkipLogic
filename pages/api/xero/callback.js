@@ -1,95 +1,38 @@
-// pages/api/xero/callback.js
-import { exchangeCodeForToken, fetchConnections, saveXeroConnection } from "../../../lib/xeroOAuth";
+import { exchangeCodeForToken,fetchConnections,saveXeroConnection,getXeroConnection } from "../../../lib/xeroOAuth";
+import { getSupabaseAdmin } from "../../../lib/supabaseAdmin";
+import { checkSubscriberEntitlement } from "../../../lib/subscriptionEntitlement.mjs";
+import { verifyState,readCookies,oauthCookie,canManageXero,chooseOrganisation } from "../../../lib/xeroConnectionSecurity.mjs";
 
-function parseCookies(req) {
-  const out = {};
-  const raw = req.headers.cookie || "";
-  raw.split(";").forEach((part) => {
-    const idx = part.indexOf("=");
-    if (idx === -1) return;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    out[k] = decodeURIComponent(v || "");
-  });
-  return out;
+async function verifyOwner(state) {
+  const db=getSupabaseAdmin();
+  const {data:profile,error}=await db.from("profiles").select("id,subscriber_id,role,is_active").eq("id",state.userId).maybeSingle();
+  if(error||profile?.id!==state.userId||profile.subscriber_id!==state.subscriberId||profile.is_active!==true||!canManageXero({ok:true,profile})) return false;
+  return (await checkSubscriberEntitlement(db,state.subscriberId)).ok===true;
 }
 
-function clearCookieStr(name) {
-  // Must match the cookie attributes used when setting:
-  // SameSite=None; Secure; Path=/
-  return `${name}=; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=0`;
-}
-
-function appendSetCookie(res, cookieStr) {
-  const prev = res.getHeader("Set-Cookie");
-  if (!prev) {
-    res.setHeader("Set-Cookie", cookieStr);
-    return;
-  }
-  if (Array.isArray(prev)) {
-    res.setHeader("Set-Cookie", [...prev, cookieStr]);
-    return;
-  }
-  res.setHeader("Set-Cookie", [prev, cookieStr]);
-}
-
-export default async function handler(req, res) {
-  if (req.method !== "GET") return res.status(405).send("Method not allowed");
-
-  const code = typeof req.query?.code === "string" ? req.query.code : "";
-  const state = typeof req.query?.state === "string" ? req.query.state : "";
-
-  if (!code || !state) {
-    return res.status(400).send("Missing OAuth code or state");
-  }
-
-  const cookies = parseCookies(req);
-  const expectedState = cookies.xero_oauth_state || "";
-  const verifier = cookies.xero_oauth_verifier || "";
-
-  if (!expectedState || !verifier) {
-    return res.status(400).send("Missing OAuth verifier/state. Please reconnect from Settings.");
-  }
-
-  if (state !== expectedState) {
-    return res.status(400).send("OAuth state mismatch. Please reconnect.");
-  }
-
-  const subscriberId = String(state).split(":")[0];
-  if (!subscriberId) return res.status(400).send("Invalid OAuth state");
-
+export default async function handler(req,res) {
+  if(req.method!=="GET") return res.status(405).send("Method not allowed");
+  res.setHeader("Cache-Control","no-store");
+  res.setHeader("Referrer-Policy","no-referrer");
+  res.setHeader("Set-Cookie",[oauthCookie("sl_xero_state","",0),oauthCookie("sl_xero_verifier","",0)]);
+  const cookies=readCookies(req.headers?.cookie);
+  const state=verifyState(req.query?.state,cookies.sl_xero_state,cookies.sl_xero_verifier,process.env.XERO_CLIENT_SECRET);
+  const failure=()=>res.redirect(303,"/app/settings?xero=connection_failed");
+  if(!state||typeof req.query?.code!=="string"||!req.query.code) return failure();
   try {
-    const tok = await exchangeCodeForToken({ code, codeVerifier: verifier });
-    const tenants = await fetchConnections(tok.access_token);
-
-    const selectedTenantId = tenants.length === 1 ? tenants[0].tenantId : null;
-    const expiresAtIso = new Date(Date.now() + tok.expires_in * 1000).toISOString();
-
-    await saveXeroConnection({
-      subscriberId,
-      tenantId: selectedTenantId,
-      tenants,
-      accessToken: tok.access_token,
-      refreshToken: tok.refresh_token,
-      expiresAtIso,
-    });
-
-    // Clear BOTH cookies (must APPEND Set-Cookie, not overwrite)
-    appendSetCookie(res, clearCookieStr("xero_oauth_state"));
-    appendSetCookie(res, clearCookieStr("xero_oauth_verifier"));
-
-    if (!selectedTenantId && tenants.length > 1) {
-      return res.redirect("/app/settings?xero=choose_org");
-    }
-
-    return res.redirect("/app/settings?xero=connected");
-  } catch (e) {
-    console.error("xero/callback failed", e);
-
-    // Clear cookies even on failure
-    appendSetCookie(res, clearCookieStr("xero_oauth_state"));
-    appendSetCookie(res, clearCookieStr("xero_oauth_verifier"));
-
-    return res.status(500).send(e?.message || "Xero connection failed");
+    if(!await verifyOwner(state)) return failure();
+    const existing=await getXeroConnection(state.subscriberId);
+    if((existing?.connection_revision??null)!==state.revision) return failure();
+    if(existing?.refresh_lease_until && Date.parse(existing.refresh_lease_until)>Date.now()) return failure();
+    const tok=await exchangeCodeForToken({code:req.query.code,codeVerifier:cookies.sl_xero_verifier});
+    const tenants=await fetchConnections(tok.access_token);
+    const tenantId=chooseOrganisation(tenants,existing?.tenant_id);
+    if(!await verifyOwner(state)) return failure();
+    await saveXeroConnection({subscriberId:state.subscriberId,tenantId,tenants,accessToken:tok.access_token,
+      refreshToken:tok.refresh_token,expiresAtIso:new Date(Date.now()+Number(tok.expires_in)*1000).toISOString(),
+      expectedRevision:state.revision});
+    return res.redirect(303,tenantId?"/app/settings?xero=connected":"/app/settings?xero=choose_org");
+  } catch {
+    return failure();
   }
 }

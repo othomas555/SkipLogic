@@ -261,7 +261,7 @@ export default function SettingsPage() {
   }
 
   async function disconnectXero() {
-    const ok = confirm("Disconnect Xero for this SkipLogic account?");
+    const ok = confirm("Disconnect Xero from this SkipLogic account? Existing accounting links are retained. Reconnect the same organisation to avoid invoice and payment mismatches.");
     if (!ok) return;
 
     setXeroErr("");
@@ -300,7 +300,7 @@ export default function SettingsPage() {
   const xeroNeedsOrgPick = useMemo(() => {
     const tenants = xeroStatus?.tenants;
     const tenantId = xeroStatus?.tenant_id;
-    return xeroStatus?.connected && Array.isArray(tenants) && tenants.length > 1 && !tenantId;
+    return xeroStatus?.connected && Array.isArray(tenants) && tenants.length > 0 && !tenantId;
   }, [xeroStatus]);
 
   // ===== Permit settings =====
@@ -599,19 +599,24 @@ export default function SettingsPage() {
               {xeroLoading ? "Loading…" : "Refresh"}
             </button>
 
-            {xeroStatus?.connected ? (
+            {xeroStatus?.can_manage && xeroStatus?.connected ? (
+              <>
+              <button style={btnSecondary} onClick={connectXero} disabled={xeroLoading}>Reconnect</button>
               <button style={btnDanger} onClick={disconnectXero} disabled={xeroLoading}>
                 Disconnect
               </button>
-            ) : (
+              </>
+            ) : xeroStatus?.can_manage ? (
               <button style={btnPrimaryDark} onClick={connectXero} disabled={xeroLoading}>
                 Connect Xero
               </button>
-            )}
+            ) : null}
           </div>
         </div>
 
         <div style={{ marginTop: 12 }}>
+          {router.query.xero === "connection_failed" ? <p style={{ color: "#8a1f1f" }}>Xero connection could not be completed. Ask the company owner to reconnect the correct organisation.</p> : null}
+          {xeroStatus && !xeroStatus.can_manage ? <p style={{color:"#666",fontSize:13}}>Only the company owner can change the Xero connection.</p> : null}
           {xeroErr ? <p style={{ color: "#8a1f1f", margin: "0 0 8px" }}>{xeroErr}</p> : null}
           {xeroOk ? <p style={{ color: "#1f6b2a", margin: "0 0 8px" }}>{xeroOk}</p> : null}
 
@@ -626,7 +631,7 @@ export default function SettingsPage() {
             <div>
               <div style={miniLabel}>Selected organisation</div>
               <div style={{ fontWeight: 800 }}>
-                {xeroStatus?.tenant_id ? "Selected" : (xeroStatus?.connected ? "Not selected" : "—")}
+                {xeroStatus?.tenant_id ? (xeroStatus.tenants?.find(t=>t.tenantId===xeroStatus.tenant_id)?.tenantName || "Selected") : (xeroStatus?.connected ? "Not selected" : "—")}
               </div>
             </div>
 
@@ -638,16 +643,11 @@ export default function SettingsPage() {
             </div>
           </div>
 
-          {xeroStatus?.connected && Array.isArray(xeroStatus?.tenants) && xeroStatus.tenants.length > 0 ? (
+          {xeroStatus?.can_manage && xeroNeedsOrgPick ? (
             <div style={{ marginTop: 12 }}>
               <div style={{ fontWeight: 800, marginBottom: 8 }}>Organisation</div>
 
-              {xeroStatus.tenants.length === 1 ? (
-                <div style={{ color: "#333", fontSize: 13 }}>
-                  Only one organisation was found. It will be selected automatically.
-                </div>
-              ) : (
-                <div style={{ display: "grid", gap: 10, maxWidth: 520 }}>
+              <div style={{ display: "grid", gap: 10, maxWidth: 520 }}>
                   <select
                     value={selectedTenantId}
                     onChange={(e) => setSelectedTenantId(e.target.value)}
@@ -677,8 +677,7 @@ export default function SettingsPage() {
                       </div>
                     ) : null}
                   </div>
-                </div>
-              )}
+              </div>
             </div>
           ) : null}
         </div>
@@ -1075,3 +1074,4 @@ const xeroStatusRow = {
 };
 
 const miniLabel = { fontSize: 11, color: "#666", marginBottom: 4 };
+

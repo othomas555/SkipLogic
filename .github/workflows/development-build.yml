@@ -32,6 +32,8 @@ jobs:
         run: npm install --ignore-scripts --no-audit --no-fund
       - name: Validate staging isolation guard
         run: node --test tests/staging-environment.test.mjs
+      - name: Test Xero connection lifecycle (mock provider only)
+        run: node --experimental-vm-modules --test tests/xero-connection.test.mjs
       - name: Build application without deployment
         run: npm run build
 
@@ -54,3 +56,4 @@ jobs:
           name: term-hire-browser-fixture
           path: test-artifacts/*.png
           if-no-files-found: ignore
+
