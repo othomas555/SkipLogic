@@ -30,6 +30,8 @@ jobs:
           node-version: "22"
       - name: Install dependencies (no production credentials)
         run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Validate staging isolation guard
+        run: node --test tests/staging-environment.test.mjs
       - name: Build application without deployment
         run: npm run build
 
